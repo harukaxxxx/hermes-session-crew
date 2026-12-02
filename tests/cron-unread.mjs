@@ -20,14 +20,14 @@ snapshot.profiles[0].rows[1].status='terminal';snapshot.profiles[0].rows[1].outc
 async function unmount(){await React.act(async()=>root.unmount());client.clear()}
 async function remount(){client=new QueryClient({defaultOptions:{queries:{retry:false}}});root=createRoot(document.getElementById('root'));await mount();await until(()=>value['completion-snapshot-v2'].coverage)}
 await unmount();await remount();assert.equal(dot(),false);await React.act(async()=>toggle().click());await until(dot);assert.equal(unread().length,1)
-// Simulate a pre-upgrade ledger and coverage with no session source.
-await React.act(async()=>toggle().click());await until(()=>!dot());await unmount();delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict;for(const r of value['completion-snapshot-v2'].coverage.profiles[0].rows)delete r.session_source
+// Simulate a pre-upgrade ledger with no session source.
+await React.act(async()=>toggle().click());await until(()=>!dot());await unmount();delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict
 await remount();await until(()=>unread()[0].session_source==='cron');assert.equal(dot(),false);assert.equal(unread()[0].read,false)
 // A source disagreement remains unknown, even after another poll.
 snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>unread()[0].session_source_conflict===true);assert.equal(dot(),true);await refetch();assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
 await unmount();await remount();await until(()=>unread()[0].session_source_conflict===true);assert.equal(dot(),true)
 // Old backends cannot establish Cron identity; retain the unread dot.
-await unmount();delete snapshot.profiles[0].rows[0].session_source;delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict;for(const r of value['completion-snapshot-v2'].coverage.profiles[0].rows)delete r.session_source
+await unmount();delete snapshot.profiles[0].rows[0].session_source;delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict
 await remount();await until(()=>unread()[0].session_source===null);assert.equal(dot(),true);assert.equal(unread()[0].read,false)
 await unmount()
 // Fresh baseline: only a normal completion is unread while Cron is hidden.
@@ -68,8 +68,8 @@ async function freshCron(){
  await remount();snapshot.profiles[0].rows[0].status='terminal';snapshot.profiles[0].rows[0].outcome='completed';await refetch();await until(()=>unread().length===1&&!dot());await unmount()
 }
 if(!process.env.CRON_CONFLICT_CASE||process.env.CRON_CONFLICT_CASE==='all-known'){
- await freshCron();value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source='desktop'
- await remount();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source==='cron')
+ await freshCron();value['completion-snapshot-v2'].coverage.profiles[0].rows=[{...snapshot.profiles[0].rows[0],session_source:'desktop'}]
+ await remount();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows.length===0)
  assert.equal(unread()[0].session_source_conflict,true,'ledger cron, previous desktop and current cron must conflict');assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  await unmount();await remount();await until(dot);assert.equal(unread()[0].session_source_conflict,true);await unmount()
 }
@@ -77,7 +77,7 @@ if(!process.env.CRON_CONFLICT_CASE||process.env.CRON_CONFLICT_CASE==='missing'){
  await freshCron();delete snapshot.profiles[0].rows[0].session_source
  await remount();await until(()=>unread()[0].session_source===null&&dot());await refetch();assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  await unmount();await remount();await until(dot);const remembered=unread()[0].last_known_session_source
- snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source==='desktop');assert.equal(unread()[0].session_source_conflict,true);assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
+ snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>unread()[0].session_source_conflict===true);assert.equal(unread()[0].session_source_conflict,true);assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  assert.equal(remembered,'cron','missing snapshots retain the last known source without classifying the current one')
  await unmount();await remount();await until(dot);assert.equal(unread()[0].session_source_conflict,true);await unmount()
 }

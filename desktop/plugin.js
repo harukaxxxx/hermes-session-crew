@@ -1499,14 +1499,18 @@ function GuardedPopover({active,compact,onOpenChange,isLaunching,children}){
  return jsxs(Popover,{open:active,onOpenChange,children:children(avatar,contentRef,e=>{if(geometryClose.current){e.preventDefault();geometryClose.current=false}},content)})
 }
 // Never consume host message.complete: server catch-up can send unmarked history.
-// Only complete, bounded root snapshots can establish and advance a baseline.
+// Advance only with continuous root snapshot coverage.
 const SNAPSHOT_LEDGER='completion-snapshot-v2'
 let snapshotStorageQueue=Promise.resolve()
 function queueSnapshotStorage(task){const job=snapshotStorageQueue.then(task);snapshotStorageQueue=job.catch(()=>{});return job}
-async function writeSnapshotLedger(storage,rows,baseline){
- const coverage=baseline?{source:baseline.source,profiles:[...baseline.profiles].map(([owner,p])=>({owner,database_id:p.database_id,high_water:p.high_water,rows:p.rows}))}:null
- const value={version:2,rows,coverage};await storage.set(SNAPSHOT_LEDGER,value)
- if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER))!==JSON.stringify(value))throw Error('completion storage write was not durable')
+const pendingCoverage=({database_id,high_water},rows)=>({database_id,high_water,rows:rows.filter(r=>r.status!=='terminal')})
+async function writeSnapshotLedger(storage,state,rows,baseline){
+ const coverage=baseline?{source:baseline.source,profiles:[...baseline.profiles].map(([owner,p])=>({owner,...p}))}:null
+ const value={version:2,rows,coverage},serialized=JSON.stringify(value)
+ if(serialized===state.savedSnapshot)return
+ await storage.set(SNAPSHOT_LEDGER,value)
+ if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER))!==serialized)throw Error('completion storage write was not durable')
+ state.savedSnapshot=serialized
 }
 function validateSnapshot(data){
  const text=x=>typeof x==='string'&&x.length>0&&x.length<=256
@@ -1537,6 +1541,26 @@ function validStoredLedger(saved){
  }catch{return false}
 }
 function sameSnapshotDataset(a,b){try{const x=JSON.parse(a),y=JSON.parse(b);return x[0]===y[0]&&x[1]===y[1]}catch{return false}}
+function restoreSnapshotLedger(state,saved){
+ state.savedSnapshot=null
+ state.rows=saved?.rows||[]
+ state.known=null
+ if(!saved?.coverage){state.savedSnapshot=JSON.stringify(saved);return}
+ const {source,profiles}=saved.coverage,terminalSources=new Map()
+ for(const p of profiles)for(const r of p.rows)if(r.status==='terminal'&&r.session_source)terminalSources.set(JSON.stringify([p.owner,p.database_id,r.session_id,r.admission_id]),r.session_source)
+ if(terminalSources.size){
+  // Fold legacy terminal source evidence into matching ledger entries before dropping it.
+  state.rows=state.rows.map(x=>{
+   if(!sameSnapshotDataset(x.source,source))return x
+   const previous=terminalSources.get(JSON.stringify(JSON.parse(x.key).slice(1)))
+   if(!previous)return x
+   const conflict=!!x.session_source_conflict||[x.session_source,x.last_known_session_source].some(s=>s&&s!==previous)
+   return {...x,session_source:conflict?null:x.session_source,last_known_session_source:x.last_known_session_source??x.session_source??previous,session_source_conflict:conflict}
+  })
+ }
+ state.known={source,profiles:new Map(profiles.map(p=>[p.owner,pendingCoverage(p,p.rows)]))}
+ if(profiles.every(p=>p.rows.every(r=>r.status!=='terminal')))state.savedSnapshot=JSON.stringify(saved)
+}
 function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingSources,preferences){
  const tr=useTranslator()
  const focusIdAtom=host.state.focusedStoredSessionId,focusOwnerAtom=host.state.focusedSessionOwner
@@ -1556,7 +1580,7 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
  },[preferences,observed,connection,profile,activation,generation,queryClient])
  useEffect(()=>{let live=true
-  state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;state.rows=saved?.rows||[];state.known=saved?.coverage?{source:saved.coverage.source,profiles:new Map(saved.coverage.profiles.map(p=>[p.owner,{database_id:p.database_id,high_water:p.high_water,rows:p.rows}]))}:null;state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
+  state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;restoreSnapshotLedger(state,saved);state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
   return()=>{live=false}
  },[storage,state])
  useEffect(()=>{
@@ -1569,33 +1593,41 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
    if(old&&old.source!==source)state.gap=false
    let rows=state.rows.slice();const observed=new Map(state.observed)
    const next=new Map(),known=state.known&&sameSnapshotDataset(state.known.source,source)?new Map(state.known.profiles):new Map()
+   let partial=false
    for(const p of data.profiles){
-    if(p.status!=='ok'||p.truncated)continue
+    if(p.status!=='ok'){partial=true;continue}
     const before=old?.source===source?old.profiles.get(p.profile):null
     const reference=before||known.get(p.profile)
+    const sameHistory=reference&&reference.database_id===p.database_id&&p.high_water>=reference.high_water
+    if(p.truncated){
+     const minSeq=Math.min(...p.rows.map(r=>r.seq))
+     if(!p.rows.some(r=>r.seq===p.high_water)||(sameHistory&&(minSeq>reference.high_water+1||reference.rows.some(r=>r.seq<minSeq)))){partial=true;continue}
+    }
     const prior=reference?new Map(reference.rows.map(r=>[r.admission_id,r])):new Map()
     const now=new Map(p.rows.map(r=>[r.admission_id,r]))
-    const consistent=reference&&reference.database_id===p.database_id&&p.high_water>=reference.high_water&&reference.rows.every(r=>{const n=now.get(r.admission_id);return n&&n.seq===r.seq&&n.session_id===r.session_id})&&p.rows.every(r=>prior.has(r.admission_id)||r.seq>reference.high_water)
+    const consistent=sameHistory&&reference.rows.every(r=>{const n=now.get(r.admission_id);return n&&n.seq===r.seq&&n.session_id===r.session_id})
     if(!consistent){
-    if(reference){state.gap=true;rows=rows.filter(x=>!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)}
-    else rows=rows.filter(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)return true;const r=now.get(JSON.parse(x.key)[4]);return x.database===p.database_id&&r?.session_id===x.session&&r.status==='terminal'&&r.outcome==='completed'})
-   }
-    // Dataset identity is not the session source. Classify only against an
-    // owner/database-matched complete snapshot; disagreements stay unknown.
-    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const r=now.get(JSON.parse(x.key)[4]),previous=prior.get(JSON.parse(x.key)[4]);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict}})
-    if(before&&consistent)for(const r of p.rows){const previous=prior.get(r.admission_id);const becameComplete=r.status==='terminal'&&r.outcome==='completed'&&(!previous||previous.status!=='terminal'||previous.outcome!=='completed');if(!becameComplete)continue;const key=JSON.stringify([source,p.profile,p.database_id,r.session_id,r.admission_id]);const conflict=!!(r.session_source&&previous?.session_source&&r.session_source!==previous.session_source);if(!rows.some(x=>sameSnapshotDataset(x.source,source)&&x.owner===p.profile&&x.database===p.database_id&&JSON.parse(x.key)[4]===r.admission_id)){
+     if(reference){state.gap=true;rows=rows.filter(x=>!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)}
+     else rows=rows.filter(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)return true;const r=now.get(JSON.parse(x.key)[4]);return x.database===p.database_id&&r?.session_id===x.session&&r.status==='terminal'&&r.outcome==='completed'})
+    }
+    // Dataset identity is not the session source. Only matching owner/database
+    // evidence can classify a ledger row; disagreements stay unknown.
+    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const id=JSON.parse(x.key)[4],r=now.get(id),previous=prior.get(id);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict}})
+    if(before&&consistent)for(const r of p.rows){const previous=prior.get(r.admission_id);const becameComplete=r.status==='terminal'&&r.outcome==='completed'&&(previous||r.seq>reference.high_water);if(!becameComplete)continue;const key=JSON.stringify([source,p.profile,p.database_id,r.session_id,r.admission_id]);const conflict=!!(r.session_source&&previous?.session_source&&r.session_source!==previous.session_source);if(!rows.some(x=>sameSnapshotDataset(x.source,source)&&x.owner===p.profile&&x.database===p.database_id&&JSON.parse(x.key)[4]===r.admission_id)){
      const read=focusedMatches(p.profile,r.session_id)
      rows.push({key,connection:JSON.stringify(connection??null),source,owner:p.profile,database:p.database_id,session:r.session_id,session_source:conflict?null:r.session_source??null,last_known_session_source:r.session_source??previous?.session_source??null,session_source_conflict:conflict,read})
      if(!read&&!conflict)observed.set(key,completionObservation)
     }}
-    const coverage={database_id:p.database_id,high_water:p.high_water,rows:p.rows};next.set(p.profile,coverage);known.set(p.profile,coverage)
+    // Untracked rows at or below the watermark are historical, not new pending work.
+    const coverage=pendingCoverage(p,consistent?p.rows.filter(r=>prior.has(r.admission_id)||r.seq>reference.high_water):p.rows)
+    next.set(p.profile,coverage);known.set(p.profile,coverage)
    }
    if(rows.length>5000)throw Error('completion ledger full')
    const baseline={source,profiles:next},knownCoverage={source,profiles:known}
-   await writeSnapshotLedger(storage,rows,knownCoverage)
+   await writeSnapshotLedger(storage,state,rows,knownCoverage)
    if(ref.current!==state)return
    state.observed=new Map(rows.filter(x=>!x.read&&x.source===source&&observed.has(x.key)).map(x=>[x.key,observed.get(x.key)]))
-   state.rows=rows;state.baseline=baseline;state.known=knownCoverage;render(n=>n+1)
+   state.rows=rows;state.baseline=baseline;state.known=knownCoverage;state.partial=partial;render(n=>n+1)
   }).catch(()=>{if(ref.current===state){state.failed=true;state.baseline=null;render(n=>n+1)}})
  },[q.data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage,connection])
  state.queryError=q.isError
@@ -1611,7 +1643,7 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   const relevant=x=>covered(x,owner)&&state.visible(x),readKeys=new Set(rows.filter(x=>x.read).map(x=>x.key))
   const changed=state.rows.some(x=>relevant(x)&&readKeys.has(x.key))
   const last=changed&&!rows.some(relevant),key=clearKey(owner)
-  await writeSnapshotLedger(storage,rows,state.known)
+  await writeSnapshotLedger(storage,state,rows,state.known)
   if(ref.current===state){if(last&&usable()&&key===clearKey(owner))state.cleared.set(key,Date.now()/1000);state.rows=rows;render(n=>n+1)}
  }
  useEffect(()=>{
@@ -1652,7 +1684,7 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
  const ackAll=async(owner,isCurrent=()=>true)=>{if(!usable()||!isCurrent())return;const selected=new Set(state.rows.filter(x=>covered(x,owner)).map(x=>x.key));if(!selected.size)return;state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}
  // Source classification comes from the scoped completion ledger, not the
  // bounded recent list. Unknown/conflicting evidence stays visible.
- return {activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):q.data?.profiles?.some(p=>p.status!=='ok'||p.truncated)?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
+ return {activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):state.partial?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
 }
 const activityLabel=(n,t=tr)=>t('activity.observed',n)
 // Activity inputs are tri-state: unknown does not invent a child or a count.
