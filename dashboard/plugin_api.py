@@ -425,6 +425,80 @@ def row_owners_endpoint(request: RowOwnerRequest):
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
 
 
+# Hermes' canonical per-profile Bot Chat is identified by this exact title (bots.roster_probe.BOT_CHAT_TITLE).
+BOT_CHAT_TITLE = 'Bot Chat'
+_KIND_DEPTH = 64
+_KIND_LOOKUPS = 4 * MAX_ROWS  # primary-key reads per profile snapshot; beyond this rows classify as None
+_KIND_COLUMNS = ('id', 'source', 'parent_session_id', 'end_reason', 'model_config', 'title', 'hidden')
+
+
+def _compression_parent(row, parent):
+    """Mirror Hermes' compression-continuation rule: the parent ended by compression and the
+    child is not an explicit branch/delegate/reset/tool fork of it."""
+    if parent is None or parent['end_reason'] != 'compression' or row['source'] == 'tool':
+        return False
+    cfg = row['model_config']
+    try:
+        cfg = json.loads(cfg) if isinstance(cfg, str) else cfg
+    except (ValueError, TypeError):
+        return True
+    return not (isinstance(cfg, dict) and row['parent_session_id'] in
+                (cfg.get('_branched_from'), cfg.get('_delegate_from'), cfg.get('_reset_from')))
+
+
+def _session_kinds(conn, session_ids):
+    """Read-only presentation class per session id: 'bot_chat' for the canonical Bot Chat
+    compression lineage (root titled exactly 'Bot Chat'), 'hidden' for any other lineage
+    containing a hidden row (group-chat plumbing), else None. Older schemas without the
+    columns, unresolved walks and exhausted budgets classify as None (unchanged behaviour)."""
+    try:
+        columns = {r[1] for r in conn.execute('PRAGMA table_info(sessions)')}
+    except sqlite3.Error:
+        return {}
+    if not set(_KIND_COLUMNS) <= columns:
+        return {}
+    select = 'SELECT ' + ','.join(_KIND_COLUMNS) + ' FROM sessions WHERE id=? LIMIT 1'
+    rows, kinds, budget = {}, {}, [_KIND_LOOKUPS]
+
+    def fetch(sid):
+        if sid not in rows:
+            if budget[0] <= 0:
+                raise LookupError('lineage lookup budget exhausted')
+            budget[0] -= 1
+            found = conn.execute(select, (sid,)).fetchone()
+            rows[sid] = None if found is None else dict(zip(_KIND_COLUMNS, found))
+        return rows[sid]
+
+    for sid in dict.fromkeys(session_ids):
+        if sid in kinds:
+            continue
+        chain = []
+        try:
+            current = fetch(sid)
+            while current is not None and len(chain) < _KIND_DEPTH:
+                chain.append(current)
+                parent_id = current['parent_session_id']
+                parent = fetch(parent_id) if parent_id and parent_id not in (r['id'] for r in chain) else None
+                if not _compression_parent(current, parent):
+                    break
+                current = parent
+            else:
+                if current is not None:
+                    chain = []  # depth exceeded: unknown
+        except LookupError:
+            chain = []
+        if not chain:
+            kinds[sid] = None
+            continue
+        if chain[-1]['title'] == BOT_CHAT_TITLE:
+            kinds[sid] = 'bot_chat'
+        elif any(r['hidden'] for r in chain):
+            kinds[sid] = 'hidden'
+        else:
+            kinds[sid] = None
+    return kinds
+
+
 def _read_profile(root: Path, name: str, home: Path, limit: int):
     db = home / 'state.db'
     try:
@@ -441,11 +515,12 @@ def _read_profile(root: Path, name: str, home: Path, limit: int):
             where = " FROM session_admissions a JOIN sessions s ON s.id=a.target_session_id WHERE s.source != 'subagent'"
             count, high = conn.execute('SELECT count(*), coalesce(max(a.seq),0)' + where).fetchone()
             rows = conn.execute('SELECT a.seq,a.admission_id,a.target_session_id,a.status,a.outcome,a.generation,s.source' + where + ' ORDER BY a.seq DESC LIMIT ?', (limit,)).fetchall()
+            kinds = _session_kinds(conn, [row[2] for row in rows])
         finally:
             conn.close()
         fields = ('seq', 'admission_id', 'session_id', 'status', 'outcome', 'generation', 'session_source')
         return {'profile': name, 'status': 'ok', 'database_id': database_id, 'high_water': high, 'truncated': count > limit,
-                'rows': [dict(zip(fields, row)) for row in reversed(rows)]}
+                'rows': [{**dict(zip(fields, row)), 'session_kind': kinds.get(row[2])} for row in reversed(rows)]}
     except (OSError, sqlite3.Error):
         return {'profile': name, 'status': 'unavailable', 'high_water': None, 'truncated': None, 'rows': []}
 

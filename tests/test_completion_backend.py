@@ -39,9 +39,9 @@ def test_root_snapshot_only_metadata_and_known_session_ownership(tmp_path):
             continue
         assert p['status'] == 'ok' and not p['truncated']
         assert [row['admission_id'] for row in p['rows']] == ['old','pending','nope']
-        assert p['rows'][1] == {'seq':2,'admission_id':'pending','session_id':'same','session_source':'desktop','status':'started','outcome':None,'generation':2}
+        assert p['rows'][1] == {'seq':2,'admission_id':'pending','session_id':'same','session_source':'desktop','status':'started','outcome':None,'generation':2,'session_kind':None}
         assert p['high_water'] == 3
-        assert all(set(row)=={'seq','admission_id','session_id','session_source','status','outcome','generation'} for row in p['rows'])
+        assert all(set(row)=={'seq','admission_id','session_id','session_source','status','outcome','generation','session_kind'} for row in p['rows'])
 
 def test_snapshot_caps_and_preserves_unknown_not_fake_empty(tmp_path):
     api=load();db(tmp_path)
@@ -66,6 +66,59 @@ def test_snapshot_classifies_cron_beyond_recent_session_limit(tmp_path):
     conn.commit();conn.close()
     row=next(r for r in api.collect_snapshot(tmp_path,limit=20)['profiles'][0]['rows'] if r['admission_id']=='cron-turn')
     assert row['session_id']=='cron-old' and row['session_source']=='cron'
+
+
+def kind_db(home):
+    home.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(home / 'state.db')
+    conn.executescript('''CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT NOT NULL, parent_session_id TEXT, end_reason TEXT,
+        model_config TEXT, title TEXT, hidden INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE session_admissions(seq INTEGER PRIMARY KEY, admission_id TEXT, target_session_id TEXT, status TEXT, outcome TEXT, generation INTEGER);''')
+    conn.executemany('INSERT INTO sessions VALUES (?,?,?,?,?,?,?)', [
+        ('bot', 'tui', None, 'compression', '{"follow_profile_config": true}', 'Bot Chat', 1),
+        ('bot2', 'tui', 'bot', 'compression', '{"follow_profile_config": true}', None, 0),
+        ('bot3', 'tui', 'bot2', None, None, None, 0),
+        ('group', 'bot_room', None, None, '{"follow_profile_config": true}', 'Group: room', 1),
+        ('group-tui', 'tui', None, 'compression', '{"follow_profile_config": true}', 'Group: a · b', 1),
+        ('group-tip', 'tui', 'group-tui', None, None, None, 0),
+        ('plain', 'desktop', None, None, None, 'Bot Chat ideas', 0),
+        ('branch', 'tui', 'bot', None, '{"_branched_from": "bot"}', 'Branch', 0),
+        ('hidden-other', 'cli', None, None, None, 'Something', 1),
+        ('loop-a', 'tui', 'loop-b', 'compression', None, None, 0),
+        ('loop-b', 'tui', 'loop-a', 'compression', None, None, 0),
+    ])
+    ids = ['bot', 'bot3', 'group', 'group-tip', 'plain', 'branch', 'hidden-other', 'loop-a']
+    conn.executemany('INSERT INTO session_admissions VALUES (?,?,?,?,?,?)',
+                     [(i + 1, f'a-{sid}', sid, 'terminal', 'completed', 1) for i, sid in enumerate(ids)])
+    conn.commit()
+    conn.close()
+
+
+def test_snapshot_classifies_bot_chat_lineage_and_hidden_plumbing(tmp_path):
+    api = load(); kind_db(tmp_path)
+    rows = {r['session_id']: r for r in api.collect_snapshot(tmp_path, limit=20)['profiles'][0]['rows']}
+    assert rows['bot']['session_kind'] == 'bot_chat'
+    assert rows['bot3']['session_kind'] == 'bot_chat', 'compression continuation resolves to the Bot Chat root'
+    assert rows['group']['session_kind'] == 'hidden' and rows['group']['session_source'] == 'bot_room'
+    assert rows['group-tip']['session_kind'] == 'hidden', 'unhidden continuation inherits the hidden group root'
+    assert rows['plain']['session_kind'] is None, 'only the exact title is canonical'
+    assert rows['branch']['session_kind'] is None, 'an explicit branch is not part of the Bot Chat lineage'
+    assert rows['hidden-other']['session_kind'] == 'hidden'
+    assert rows['loop-a']['session_kind'] is None, 'cyclic lineage is bounded'
+
+
+def test_session_kind_budget_and_legacy_schema(tmp_path, monkeypatch):
+    api = load(); kind_db(tmp_path)
+    # Newest admissions classify first: loop-a + loop-b (2 lookups), hidden-other (1), then the budget is spent.
+    monkeypatch.setattr(api, '_KIND_LOOKUPS', 3)
+    rows = {r['session_id']: r for r in api.collect_snapshot(tmp_path, limit=20)['profiles'][0]['rows']}
+    assert rows['hidden-other']['session_kind'] == 'hidden'
+    assert rows['bot']['session_kind'] is None and rows['group']['session_kind'] is None, 'exhausted budget fails to unknown, not to a kind'
+    monkeypatch.setattr(api, '_KIND_LOOKUPS', 4096); monkeypatch.setattr(api, '_KIND_DEPTH', 2)
+    rows = {r['session_id']: r for r in api.collect_snapshot(tmp_path, limit=20)['profiles'][0]['rows']}
+    assert rows['bot3']['session_kind'] is None and rows['bot']['session_kind'] == 'bot_chat'
+    legacy = tmp_path / 'legacy'; db(legacy)
+    assert {r['session_kind'] for r in api.collect_snapshot(legacy, limit=20)['profiles'][0]['rows']} == {None}
 
 
 def test_http_route_root_and_named_gate(monkeypatch,tmp_path):

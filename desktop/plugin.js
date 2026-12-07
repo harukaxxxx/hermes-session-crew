@@ -86,6 +86,7 @@ const messages = {
     },
     settings: {
       cronHelp: "Cron is identified only by session source; sessions without a source remain visible.",
+      botChatHelp: "Shows each profile's Bot Chat in recent sessions and unread dots. Group chat internals stay hidden.",
       recentSessionCount: "Recent sessions",
       messagingHelp: "Choose which messaging sessions appear in bubbles and unread dots. Unknown sources remain visible; unread records are preserved.",
       platforms: "Messaging platforms",
@@ -105,6 +106,7 @@ const messages = {
       loadingProfiles: "Loading profiles…",
       hideOffline: "Hide offline profiles",
       showCron: "Show Cron sessions",
+      showBotChat: "Show Bot Chat",
       developerMode: "Developer mode", developerHelp: "Show elapsed time on profile avatars when idle, an input wait, or a completion has been observed.",
 
       profilesUnknown: "Profiles unavailable · state unknown",
@@ -313,6 +315,7 @@ const messages = {
     },
     settings: {
       cronHelp: "僅依工作階段來源辨識 Cron，無來源時保留。",
+      botChatHelp: "在近期工作階段與未讀紅點中顯示各 profile 的 Bot Chat；群組聊天的內部工作階段一律隱藏。",
       recentSessionCount: "近期工作階段",
       messagingHelp: "選擇要在泡泡及未讀紅點中顯示的訊息平台。來源未知時仍顯示；未讀紀錄會保留。",
       platforms: "訊息平台",
@@ -332,6 +335,7 @@ const messages = {
       loadingProfiles: "載入設定檔…",
       hideOffline: "隱藏離線設定檔",
       showCron: "顯示 Cron 工作階段",
+      showBotChat: "顯示 Bot Chat",
       developerMode: "開發者模式", developerHelp: "有閒置、等待輸入或完成的觀察紀錄時，在設定檔頭像顯示經過時間。",
 
       profilesUnknown: "設定檔無法載入・狀態未知",
@@ -497,13 +501,14 @@ async function requestOwner(owner,method,params,spawnPriority='background',befor
  if(!beforeDispatch&&host.state.connectionId.get()===owner.connectionId && host.state.profile.get()===owner.name && typeof host.request==='function') return bounded(()=>host.request(method,params),method)
  throw new LocalizedError('errors.otherProfilesUnsupported')
 }
-async function recentData(owner,spawnPriority='background',rest=null){
+async function recentData(owner,spawnPriority='background',rest=null,botChat=false){
  const connection=host.state.connectionId.get(),profile=host.state.profile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
  const dispose=[host.state.connectionId,host.state.profile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)changed=true}):null)
  const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
- try{return await recentDataScoped(owner,spawnPriority,rest,sameScope)}finally{for(const off of dispose)if(typeof off==='function')off()}
+ try{return await recentDataScoped(owner,spawnPriority,rest,sameScope,botChat)}finally{for(const off of dispose)if(typeof off==='function')off()}
 }
-async function recentDataScoped(owner,spawnPriority,rest,sameScope){
+const BOT_CHAT_TITLE='Bot Chat'
+async function recentDataScoped(owner,spawnPriority,rest,sameScope,botChat=false){
  const list=params=>{
   if(!sameScope())throw new LocalizedError('errors.connectionChanged')
   return requestOwner(owner,'session.list',params,spawnPriority)
@@ -521,6 +526,13 @@ async function recentDataScoped(owner,spawnPriority,rest,sameScope){
  }
  const seen=new Map(),unique=[]
  for(const x of sessions){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id);if(previous){if(previous.source!==source)previous.sourceConflict=true}else{const entry={...x,source,sourceConflict:false};seen.set(x.id,entry);unique.push(entry)}}
+ if(botChat){
+  // Canonical Bot Chat is hidden from session.list; the public exact-title lookup returns only it
+  // (never group-chat rows) and resolves its compression lineage to the live tip. Failure means no row.
+  let found=[]
+  try{const r=await list({title:BOT_CHAT_TITLE});if(!r?.error&&Array.isArray(r?.sessions))found=r.sessions}catch{}
+  for(const x of found){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true};seen.set(id,entry);unique.push(entry)}
+ }
  let activity={}
  if(unique.length){
   const profile=typeof owner.route==='string'?owner.name:owner.route?.targetProfile
@@ -533,7 +545,7 @@ async function recentDataScoped(owner,spawnPriority,rest,sameScope){
   activity=data.activity
  }
  // Unknown timestamps retain input order after known activity; unread is independent.
- const rows=unique.map((x,index)=>({x,index,time:typeof activity[x.id]==='number'&&Number.isFinite(activity[x.id])&&activity[x.id]>0?activity[x.id]:null})).sort((a,b)=>(b.time??-Infinity)-(a.time??-Infinity)||a.index-b.index).slice(0,200).map(({x,time})=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,last_activity_at:time,last_active:x.last_active,updated_at:x.updated_at,started_at:x.started_at}))
+ const rows=unique.map((x,index)=>({x,index,time:typeof activity[x.id]==='number'&&Number.isFinite(activity[x.id])&&activity[x.id]>0?activity[x.id]:null})).sort((a,b)=>(b.time??-Infinity)-(a.time??-Infinity)||a.index-b.index).slice(0,200).map(({x,time})=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),last_activity_at:time,last_active:x.last_active,updated_at:x.updated_at,started_at:x.started_at}))
  return {rows}
 }
 async function projectData(owner,spawnPriority='background',beforeDispatch){
@@ -695,8 +707,10 @@ const recentRowPaddingRight=recentRowPadding+scrollCueWidth+scrollCueRight
 const normalizeRecentSessionCount=count=>recentSessionCounts.includes(count)?count:defaultRecentSessionCount
 const recentStaleTime=10000
 const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId,owner?.name,typeof route==='string'?'legacy':route?.connectionId,route?.profile,route?.targetProfile,route?.mode]}
-const recentQueryKey=(scope,owner)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),0]
-const recentRows=(data,settings)=>data?.rows.filter(row=>row.sourceConflict||(settings.showCron||row.source!=='cron')&&sourceVisible(row.source,settings.hiddenMessagingSources))
+// The trailing variant keeps the Bot Chat lookup out of the default query; off stays the historical key.
+const recentQueryKey=(scope,owner,botChat=false)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),botChat?'bot-chat':0]
+// Bot Chat rows come only from the canonical title lookup and follow showBotChat; group-chat rooms never list.
+const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?settings.showBotChat===true:row.sourceConflict||(settings.showCron||row.source!=='cron')&&row.source!=='bot_room'&&sourceVisible(row.source,settings.hiddenMessagingSources))
 const recentFresh=query=>query.status==='success'&&!query.isInvalidated&&Date.now()-query.dataUpdatedAt<recentStaleTime
 const avatarContextCss=`
 [data-avatar-context] > button {
@@ -714,7 +728,7 @@ const avatarContextCss=`
 [data-avatar-context] > button > i {flex:none;pointer-events:none}
 [data-avatar-context] > [role="alert"] {display:block}
 `
-function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:false,hiddenMessagingSources:[]},menu}){
+function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
  const tr=useTranslator()
  const activeConnection=useValue(host.state.connectionId),activeProfile=useValue(host.state.profile),activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
  const recentRest=useContext(DialogRestContext)
@@ -722,7 +736,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const [page,setPage]=useState({baseCount,extra:0}),[atBottom,setAtBottom]=useState(false),[projectGeneration,setProjectGeneration]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),rowLock=useRef(false),latestIntent=useRef(null),quickStarted=useRef(false)
  if(page.baseCount!==baseCount)setPage({baseCount,extra:0})
  const count=baseCount*3+(page.baseCount===baseCount?page.extra:0)
- const key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation],owner),intentKey=JSON.stringify(queryKey)
+ const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation],owner,botChat),intentKey=JSON.stringify(queryKey)
  const menuIsCurrent=menu?.isCurrent
  function liveMenuOwner(){
   if(!owner||!menuIsCurrent()||activation!==null&&typeof sdk.gatewayActivationEpoch==='function'&&sdk.gatewayActivationEpoch()!==activation)return null
@@ -747,7 +761,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const queryState=()=>sdk.queryClient?.getQueryState?.(queryKey)
  // Consume the open/retry intent once; interval and focus callbacks stay background.
  const recentIntent=useRef(null)
- const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,recentRest)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
+ const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,recentRest,botChat)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
  useEffect(()=>{if(q.data)recentIntent.current=intentKey},[intentKey,q.data])
  useEffect(()=>{
   if(latestIntent.current&&latestIntent.current.key!==intentKey){latestIntent.current=null;setBusy(false)}
@@ -1522,7 +1536,7 @@ function validateSnapshot(data){
   if(p.status==='unavailable')continue
   if(!text(p.database_id)||!Number.isSafeInteger(p.high_water)||p.high_water<0||typeof p.truncated!=='boolean'||!Array.isArray(p.rows)||p.rows.length>2000)throw new LocalizedError('errors.completionDataFormat')
   const seqs=new Set(),ids=new Set()
-  for(const r of p.rows){if(!r||!Number.isSafeInteger(r.seq)||r.seq<1||r.seq>p.high_water||seqs.has(r.seq)||!text(r.admission_id)||ids.has(r.admission_id)||!text(r.session_id)||(r.session_source!=null&&!text(r.session_source))||!['queued','started','unknown','terminal'].includes(r.status)||(r.outcome!==null&&typeof r.outcome!=='string')||(r.generation!==null&&(!Number.isSafeInteger(r.generation)||r.generation<1)))throw new LocalizedError('errors.completionEventFormat');seqs.add(r.seq);ids.add(r.admission_id)}
+  for(const r of p.rows){if(!r||!Number.isSafeInteger(r.seq)||r.seq<1||r.seq>p.high_water||seqs.has(r.seq)||!text(r.admission_id)||ids.has(r.admission_id)||!text(r.session_id)||(r.session_source!=null&&!text(r.session_source))||(r.session_kind!=null&&!text(r.session_kind))||!['queued','started','unknown','terminal'].includes(r.status)||(r.outcome!==null&&typeof r.outcome!=='string')||(r.generation!==null&&(!Number.isSafeInteger(r.generation)||r.generation<1)))throw new LocalizedError('errors.completionEventFormat');seqs.add(r.seq);ids.add(r.admission_id)}
  }
  return data
 }
@@ -1531,7 +1545,7 @@ function validStoredLedger(saved){
   if(!saved||saved.version!==2||!Array.isArray(saved.rows)||saved.rows.length>5000)return false
   const keys=new Set(),text=x=>typeof x==='string'&&x.length>0&&x.length<=256
   for(const x of saved.rows){
-   if(!x||typeof x.key!=='string'||!text(x.owner)||!text(x.session)||!text(x.database)||typeof x.connection!=='string'||typeof x.source!=='string'||(x.session_source!=null&&!text(x.session_source))||(x.last_known_session_source!=null&&!text(x.last_known_session_source))||(x.session_source_conflict!=null&&typeof x.session_source_conflict!=='boolean')||typeof x.read!=='boolean'||keys.has(x.key))return false
+   if(!x||typeof x.key!=='string'||!text(x.owner)||!text(x.session)||!text(x.database)||typeof x.connection!=='string'||typeof x.source!=='string'||(x.session_source!=null&&!text(x.session_source))||(x.last_known_session_source!=null&&!text(x.last_known_session_source))||(x.session_kind!=null&&!text(x.session_kind))||(x.session_source_conflict!=null&&typeof x.session_source_conflict!=='boolean')||typeof x.read!=='boolean'||keys.has(x.key))return false
    const source=JSON.parse(x.source),key=JSON.parse(x.key)
    if(!Array.isArray(source)||source.length!==3||!(source[0]===null||text(source[0]))||!text(source[1])||!text(source[2])||JSON.stringify(source)!==x.source||JSON.stringify(source[0])!==x.connection||!Array.isArray(key)||key.length!==5||key[0]!==x.source||key[1]!==x.owner||key[2]!==x.database||key[3]!==x.session||!text(key[4])||JSON.stringify(key)!==x.key)return false
    keys.add(x.key)
@@ -1561,7 +1575,9 @@ function restoreSnapshotLedger(state,saved){
  state.known={source,profiles:new Map(profiles.map(p=>[p.owner,pendingCoverage(p,p.rows)]))}
  if(profiles.every(p=>p.rows.every(r=>r.status!=='terminal')))state.savedSnapshot=JSON.stringify(saved)
 }
-function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingSources,preferences){
+// Backend presentation class: 'bot_chat' (canonical Bot Chat lineage) or 'hidden' (group-chat plumbing).
+const sessionKind=k=>k==='bot_chat'||k==='hidden'?k:null
+function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingSources,preferences,showBotChat=false){
  const tr=useTranslator()
  const focusIdAtom=host.state.focusedStoredSessionId,focusOwnerAtom=host.state.focusedSessionOwner
  const focusedId=useSyncExternalStore(fn=>focusIdAtom?.subscribe?.(fn)||(()=>{}),()=>focusIdAtom?.get?.()??null,()=>null)
@@ -1612,10 +1628,10 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
     }
     // Dataset identity is not the session source. Only matching owner/database
     // evidence can classify a ledger row; disagreements stay unknown.
-    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const id=JSON.parse(x.key)[4],r=now.get(id),previous=prior.get(id);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict}})
+    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const id=JSON.parse(x.key)[4],r=now.get(id),previous=prior.get(id);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;const kind=sessionKind(r.session_kind)??x.session_kind??null;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict,...(kind?{session_kind:kind}:{})}})
     if(before&&consistent)for(const r of p.rows){const previous=prior.get(r.admission_id);const becameComplete=r.status==='terminal'&&r.outcome==='completed'&&(previous||r.seq>reference.high_water);if(!becameComplete)continue;const key=JSON.stringify([source,p.profile,p.database_id,r.session_id,r.admission_id]);const conflict=!!(r.session_source&&previous?.session_source&&r.session_source!==previous.session_source);if(!rows.some(x=>sameSnapshotDataset(x.source,source)&&x.owner===p.profile&&x.database===p.database_id&&JSON.parse(x.key)[4]===r.admission_id)){
      const read=focusedMatches(p.profile,r.session_id)
-     rows.push({key,connection:JSON.stringify(connection??null),source,owner:p.profile,database:p.database_id,session:r.session_id,session_source:conflict?null:r.session_source??null,last_known_session_source:r.session_source??previous?.session_source??null,session_source_conflict:conflict,read})
+     rows.push({key,connection:JSON.stringify(connection??null),source,owner:p.profile,database:p.database_id,session:r.session_id,session_source:conflict?null:r.session_source??null,last_known_session_source:r.session_source??previous?.session_source??null,session_source_conflict:conflict,...(sessionKind(r.session_kind)?{session_kind:sessionKind(r.session_kind)}:{}),read})
      if(!read&&!conflict)observed.set(key,completionObservation)
     }}
     // Untracked rows at or below the watermark are historical, not new pending work.
@@ -1636,7 +1652,9 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
  // Record only a durable acknowledgement of the last presentation-relevant
  // unread event. Background suppression and waiting hands never alter ledger
  // relevance; a future settings change is not itself an acknowledgement.
- const visible=x=>x.session_source_conflict===true||(x.session_source!=='oneshot'&&(showCron||x.session_source!=='cron')&&sourceVisible(x.session_source,hiddenMessagingSources))
+ // Kind is lineage identity, not source evidence: it applies even when sources disagree. Legacy rows
+ // without a kind keep source-only behaviour; group-chat rooms (source bot_room) never dot.
+ const visible=x=>x.session_kind!=='hidden'&&(showBotChat||x.session_kind!=='bot_chat')&&(x.session_source_conflict===true||(x.session_source!=='oneshot'&&x.session_source!=='bot_room'&&(showCron||x.session_source!=='cron')&&sourceVisible(x.session_source,hiddenMessagingSources)))
  state.visible=visible
  const clearKey=owner=>JSON.stringify([state.baseline?.source,owner.name,state.baseline?.profiles.get(owner.name)?.database_id])
  const commitAck=async(owner,rows)=>{
@@ -1705,14 +1723,14 @@ export function AvatarLayers({avatar,name,color,avatarRef,unread,waiting=false,o
 }
 // Fixed legacy set: future supported adapters must remain visible after migration.
 const legacyMessagingSources=['telegram','discord','whatsapp','whatsapp_cloud','slack','signal','mattermost','matrix','email','sms','dingtalk','feishu','wecom','wecom_callback','weixin','bluebubbles','qqbot','yuanbao','line','google_chat','teams','irc','simplex']
-const defaultPreferences={hideOffline:false,showCron:false,developerMode:false,hiddenMessagingSources:[],hiddenProfiles:[],recentSessionCount:defaultRecentSessionCount}
+const defaultPreferences={hideOffline:false,showCron:false,showBotChat:false,developerMode:false,hiddenMessagingSources:[],hiddenProfiles:[],recentSessionCount:defaultRecentSessionCount}
 const profileVisible=(p,settings)=>!settings.hiddenProfiles.includes(p.name)&&(!settings.hideOffline||p.status!=='offline')
 function createPreferences(storage){
  let value=defaultPreferences,ready=false,error='',pending=false,version=0
  let observedSources=[],snapshot={...value,observedSources,ready,error,pending};const listeners=new Set()
  const emit=()=>{snapshot={...value,observedSources,ready,error,pending};for(const fn of listeners)fn()}
- const valid=x=>x&&typeof x.hideOffline==='boolean'&&typeof x.showCron==='boolean'&&(x.developerMode===undefined||typeof x.developerMode==='boolean')&&(x.hideMessaging===undefined||typeof x.hideMessaging==='boolean')&&(x.hiddenMessagingSources===undefined||Array.isArray(x.hiddenMessagingSources)&&x.hiddenMessagingSources.every(v=>typeof v==='string'&&v.length>0&&v.length<=256))&&Array.isArray(x.hiddenProfiles)&&x.hiddenProfiles.every(v=>typeof v==='string'&&v.length>0)
- Promise.resolve().then(async()=>{if(!storage?.get||!storage?.set)throw Error();const saved=await storage.get('display-settings-v1');if(saved!==undefined&&saved!==null){if(!valid(saved))throw Error();value={hideOffline:saved.hideOffline,showCron:saved.showCron,developerMode:saved.developerMode??false,hiddenMessagingSources:[...new Set(saved.hiddenMessagingSources??(saved.hideMessaging?legacyMessagingSources:[]))],hiddenProfiles:[...new Set(saved.hiddenProfiles)],recentSessionCount:normalizeRecentSessionCount(saved.recentSessionCount)}}ready=true;emit()}).catch(()=>{error={translationKey:'settings.readFailed'};emit()})
+ const valid=x=>x&&typeof x.hideOffline==='boolean'&&typeof x.showCron==='boolean'&&(x.showBotChat===undefined||typeof x.showBotChat==='boolean')&&(x.developerMode===undefined||typeof x.developerMode==='boolean')&&(x.hideMessaging===undefined||typeof x.hideMessaging==='boolean')&&(x.hiddenMessagingSources===undefined||Array.isArray(x.hiddenMessagingSources)&&x.hiddenMessagingSources.every(v=>typeof v==='string'&&v.length>0&&v.length<=256))&&Array.isArray(x.hiddenProfiles)&&x.hiddenProfiles.every(v=>typeof v==='string'&&v.length>0)
+ Promise.resolve().then(async()=>{if(!storage?.get||!storage?.set)throw Error();const saved=await storage.get('display-settings-v1');if(saved!==undefined&&saved!==null){if(!valid(saved))throw Error();value={hideOffline:saved.hideOffline,showCron:saved.showCron,showBotChat:saved.showBotChat??false,developerMode:saved.developerMode??false,hiddenMessagingSources:[...new Set(saved.hiddenMessagingSources??(saved.hideMessaging?legacyMessagingSources:[]))],hiddenProfiles:[...new Set(saved.hiddenProfiles)],recentSessionCount:normalizeRecentSessionCount(saved.recentSessionCount)}}ready=true;emit()}).catch(()=>{error={translationKey:'settings.readFailed'};emit()})
  return {get:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},observe:sources=>{if(JSON.stringify(observedSources)!==JSON.stringify(sources)){observedSources=sources;emit()}},save:async next=>{if(!ready||pending||!valid(next)||!Array.isArray(next.hiddenMessagingSources)||!recentSessionCounts.includes(next.recentSessionCount))return;pending=true;error='';emit();const n=++version;try{await storage.set('display-settings-v1',next);const saved=await storage.get('display-settings-v1');if(JSON.stringify(saved)!==JSON.stringify(next))throw Error();if(n===version)value=next}catch{error={translationKey:'settings.saveFailed'}}finally{pending=false;emit()}}}
 }
 function Settings({preferences}){
@@ -1720,7 +1738,7 @@ function Settings({preferences}){
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
  const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
  const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||host.state.connectionId.get()!==connectionId||host.state.profile.get()!==profile)throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
- const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
+ const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,showBotChat:settings.showBotChat,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
  const disabled=!settings.ready||settings.pending
  const description={fontSize:12,lineHeight:1.5,color:'var(--ui-text-secondary)',margin:'3px 0 0'}
  const toggle=(label,detail,checked,onChange)=>jsxs('div',{style:{display:'flex',gap:16,alignItems:'center',justifyContent:'space-between',padding:'12px 0'},children:[jsxs('div',{style:{minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:label}),jsx('p',{style:description,children:detail})]}),jsx('button',{type:'button',role:checked==='mixed'?'checkbox':'switch','aria-label':label,'aria-checked':checked,disabled,onClick:()=>onChange(checked==='mixed'||!checked),style:{position:'relative',flex:'0 0 auto',width:32,height:18,padding:0,border:0,borderRadius:9,cursor:disabled?'default':'pointer',background:checked?'var(--ui-accent)':'var(--ui-stroke-secondary)',opacity:disabled?0.55:1},children:jsx('span',{'aria-hidden':true,style:{position:'absolute',top:2,left:checked==='mixed'?9:checked?16:2,width:14,height:14,borderRadius:'50%',background:'var(--ui-bg-elevated)'}})})]})
@@ -1736,9 +1754,9 @@ function Settings({preferences}){
    return jsx('button',{type:'button',disabled,'aria-pressed':pressed,'aria-disabled':pressed||undefined,onClick:()=>{if(!pressed)save({recentSessionCount:count})},style:{...bulkStyle,...(pressed?{border:'1px solid var(--ui-accent)',background:'var(--ui-control-active-background)',fontWeight:600}:null)},children:count},count)
   })})
  ]})
- return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
+ return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
 }
-function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selectedRef}){
+function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selectedRef,botChat=false}){
  const latest=useRef(null),inFlight=useRef(false),wake=useRef(null)
  React.useLayoutEffect(()=>{
   const client=sdk.queryClient,cache=client?.getQueryCache?.()
@@ -1756,12 +1774,12 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
    while(queue.length){
     const name=queue.shift(),owner=latest.current.owners.get(name)
     if(!owner||attempted.has(name))continue
-    const queryKey=recentQueryKey(scope,owner),state=client.getQueryState(queryKey)
+    const queryKey=recentQueryKey(scope,owner,botChat),state=client.getQueryState(queryKey)
     if(state&&(state.fetchStatus!=='idle'||state.dataUpdateCount||state.errorUpdateCount))continue
     attempted.add(name);inFlight.current=true
     try{
      // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
-     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',rest),staleTime:recentStaleTime,retry:false,networkMode:'always'})
+     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',rest,botChat),staleTime:recentStaleTime,retry:false,networkMode:'always'})
     }finally{inFlight.current=false;wake.current?.()}
     return
    }
@@ -1788,14 +1806,14 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
    document.removeEventListener('visibilitychange',pump)
    window.removeEventListener('online',pump);window.removeEventListener('offline',pump)
   }
- },[connection,profile,activation,rest,selectedRef])
+ },[connection,profile,activation,rest,selectedRef,botChat])
  React.useLayoutEffect(()=>{latest.current={owners,ready};wake.current?.()})
 }
 function Rail({storage,rest,preferences,lastQuotes}){
  const tr=useTranslator()
  const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const completion=useCompletion(storage,rest,connectionId,profile,settings.showCron,settings.hiddenMessagingSources,preferences)
+ const completion=useCompletion(storage,rest,connectionId,profile,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat)
  const activityScopeNow=useActivityScope(),[office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
@@ -1897,7 +1915,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
   const supported=typeof owner.route==='string'?name===profile&&typeof host.request==='function':typeof host.requestProfile==='function'
   if(supported)warmOwners.set(name,owner)
  }
- useRecentPrewarm({connection:connectionId,profile,activation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',rest,selectedRef})
+ useRecentPrewarm({connection:connectionId,profile,activation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',rest,selectedRef,botChat:settings.showBotChat===true})
  if(q.isPending) return jsx('p',{children:q.fetchStatus==='idle'?tr('common.connectionNotReady'):tr('settings.loadingProfiles')})
  if(q.isError) return jsxs('div',{children:[jsx('p',{children:tr('settings.profilesUnknown')}),jsx('button',{onClick:()=>q.refetch(),children:tr('common.retry')})]})
  if(!q.data?.length) return jsx('p',{children:tr('settings.noProfiles')})

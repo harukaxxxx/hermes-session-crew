@@ -21,6 +21,7 @@ const browser='browser-project-list browser-stack-centering browser-children-met
 mock.push('session-hand-regression')
 mock.push('background-unread')
 mock.push('cron-unread')
+mock.push('bot-chat-unread')
 mock.push('snapshot-compact-ledger')
 mock.push('messaging-visibility')
 mock.push('recent-activity-order')
