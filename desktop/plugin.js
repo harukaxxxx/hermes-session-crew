@@ -604,6 +604,44 @@ function useRowActivity(owner,rows){
  return Object.fromEntries((rows||[]).filter(r=>Object.hasOwn(states,r.id)).map(r=>[r.id,states[r.id]]))
 }
 const ACTIVITY_TTL=20000
+const PUSH_EVIDENCE_TTL=45000
+const StatusPushContext=createContext(false)
+const activityExpiry=data=>(data?.started??0)+(data?.ttl??ACTIVITY_TTL)
+
+function useStatusPush(subscribe,{connection,profile,epoch,generation,gateway}){
+ const client=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
+ const [available,setAvailable]=useState(false)
+ useEffect(()=>{
+  if(!client){setAvailable(false);return}
+  let off, timer, live=true
+  const ownerScope=JSON.stringify([generation,connection,profile,epoch])
+  const refresh=()=>{
+   if(!live||gateway!=='open'||!matchesGatewayScope(connection,profile,epoch,generation))return
+   void client.invalidateQueries({predicate:({queryKey:k})=>{
+    if(k[0]!=='sessioncrew')return false
+    if(k[1]==='profile-input-waiting'){
+     try{return JSON.parse(k[2])[0]===ownerScope}catch{return false}
+    }
+    return (k[1]==='status'||k[1]==='completion-snapshot')&&k[2]===connection&&k[3]===profile&&k[4]===epoch&&k[k[1]==='status'?5:6]===generation
+   }})
+  }
+  try{
+   off=subscribe?.('plugin.sessioncrew.status.changed',event=>{
+    if(!live||timer!==undefined||event?.connectionId!=null&&event.connectionId!==connection)return
+    timer=setTimeout(()=>{timer=undefined;refresh()},300)
+   })
+  }catch{/* The host does not expose a usable event subscription. */}
+  const supported=typeof off==='function'
+  setAvailable(supported)
+  if(typeof window!=='undefined')window.addEventListener('focus',refresh)
+  return()=>{
+   live=false;clearTimeout(timer)
+   if(typeof window!=='undefined')window.removeEventListener('focus',refresh)
+   if(supported)off()
+  }
+ },[subscribe,client,connection,profile,epoch,generation,gateway])
+ return available
+}
 class OwnerActivityConflict extends Error{}
 const wireId=value=>typeof value==='string'&&value.length<=256&&value.trim()===value&&!!value&&!/[\x00-\x1f\x7f]/.test(value)
 const sequence=value=>Number.isSafeInteger(value)&&value>=0
@@ -658,9 +696,9 @@ function parseChildRoster(reply){
  }
  return {parents:[...parents],complete}
 }
-const freshActivity=(data,now)=>{const elapsed=now-data?.started;return elapsed>=0&&elapsed<ACTIVITY_TTL?data:null}
+const freshActivity=(data,now)=>now>=data?.started&&now<activityExpiry(data)?data:null
 const usableActivity=(query,now)=>query.isError?null:freshActivity(query.data,now)
-async function readOwnerEvidence(owner,scope,sameScope,signal,readRoster=false){
+async function readOwnerEvidence(owner,scope,sameScope,signal,ttl,readRoster=false){
  owner={connectionId:owner.connectionId,name:owner.name,route:{...owner.route}}
  return withOwnerPoll(async()=>{
   const check=()=>{if(signal?.aborted||!sameScope())throw Error('activity scope changed')}
@@ -687,21 +725,23 @@ async function readOwnerEvidence(owner,scope,sameScope,signal,readRoster=false){
   }
   const result=readRoster?parseChildRoster(await requestOwner(owner,'subagent.roster',{profile:route.targetProfile},'background',check)):await live()
   await confirm()
-  if(Date.now()-started>=ACTIVITY_TTL)throw Error('activity expired')
-  return {...result,started,observedAt:Date.now()}
+  if(Date.now()-started>=ttl)throw Error('activity expired')
+  return {...result,started,ttl,observedAt:Date.now()}
  })
 }
 function useProfileInputWaiting(owner,rest,poll=true,v3=false){
+ const push=useContext(StatusPushContext),ttl=push?PUSH_EVIDENCE_TTL:ACTIVITY_TTL
+ const polling={staleTime:push?30000:10000,refetchOnMount:poll,refetchOnWindowFocus:poll?'always':false,refetchOnReconnect:poll?'always':false,refetchInterval:poll?(push?30000:10000):false}
  const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,scope=JSON.stringify([generation,connection,profile,epoch]),key=JSON.stringify([scope,owner?.name,route,v3?3:1])
  const supported=!!owner&&(v3||!!rest)&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&(v3||route.targetProfile===owner.name)
- const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,...polling,queryFn:async({signal}={})=>{
   const started=Date.now(),sameScope=()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation)
-  if(v3)return readOwnerEvidence(owner,scope,sameScope,signal)
+  if(v3)return readOwnerEvidence(owner,scope,sameScope,signal,ttl)
   // Old /status backend: retain Phase 1's separate row-ownership check.
   const [active,roster]=await Promise.all([requestOwner(owner,'session.active_list',{profile:owner.name}),requestOwner(owner,'subagent.roster',{profile:owner.name}).catch(()=>null)]);if(!sameScope()||!Array.isArray(active?.sessions)||active.sessions.length>200)throw Error('activity unavailable')
   const ids=[],seen=new Set();for(const r of active.sessions){if(!r||typeof r.session_key!=='string'||!r.session_key||r.session_key.length>256||r.id!==r.session_key||typeof r.source!=='string'||!r.source||!['working','waiting','starting','idle'].includes(r.status)||seen.has(r.session_key))throw Error('invalid activity');seen.add(r.session_key);ids.push(r.session_key)}
   const ownership=ids.length?await rest('/row-owners',{method:'POST',body:{ids},timeoutMs:10000}):null
-  if(!sameScope()||Date.now()-started>=ACTIVITY_TTL||ids.length&&(!ownership?.owners||!ownership?.sources))throw Error('ownership unavailable')
+  if(!sameScope()||Date.now()-started>=ttl||ids.length&&(!ownership?.owners||!ownership?.sources))throw Error('ownership unavailable')
   for(const r of active.sessions)if(!Object.hasOwn(ownership.owners,r.id)||ownership.owners[r.id]!==owner.name||!Object.hasOwn(ownership.sources,r.id)||ownership.sources[r.id]!==r.source)throw new OwnerActivityConflict('ownership mismatch')
   const eligible=new Set(active.sessions.filter(r=>['idle','starting','working'].includes(r.status)).map(r=>r.id)),background=[]
   let rosterKnown=Array.isArray(roster?.sessions),unmatchedBackground=false
@@ -714,11 +754,11 @@ function useProfileInputWaiting(owner,rest,poll=true,v3=false){
   }
   const uniqueBackground=[...new Set(background)].sort(),backgroundSet=new Set(uniqueBackground),states=Object.fromEntries(active.sessions.map(r=>[r.id,backgroundSet.has(r.id)?'background':r.status]))
   const inputWait=active.sessions.filter(r=>r.status==='waiting').map(r=>JSON.stringify([r.id,r.source])).sort()
-  return {states,waiting:inputWait.length>0,inputWaitKey:JSON.stringify(inputWait),working:active.sessions.some(r=>r.status==='working'||r.status==='starting'),background:uniqueBackground,started,observedAt:Date.now(),sessions:active.sessions,rosterKnown,unmatchedBackground}
+  return {states,waiting:inputWait.length>0,inputWaitKey:JSON.stringify(inputWait),working:active.sessions.some(r=>r.status==='working'||r.status==='starting'),background:uniqueBackground,started,ttl,observedAt:Date.now(),sessions:active.sessions,rosterKnown,unmatchedBackground}
  }})
- const children=useQuery({queryKey:['sessioncrew','profile-input-waiting',key,'roster'],enabled:supported&&v3,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:({signal}={})=>readOwnerEvidence(owner,scope,()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation),signal,true)})
+ const children=useQuery({queryKey:['sessioncrew','profile-input-waiting',key,'roster'],enabled:supported&&v3,retry:false,...polling,queryFn:({signal}={})=>readOwnerEvidence(owner,scope,()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation),signal,ttl,true)})
  const [,tick]=useState(0);useEffect(()=>{
-  const timers=[q.data,children.data].filter(data=>Number.isFinite(data?.started)).map(data=>setTimeout(()=>tick(n=>n+1),Math.max(0,data.started+ACTIVITY_TTL-Date.now())))
+  const timers=[q.data,children.data].filter(data=>Number.isFinite(data?.started)).map(data=>setTimeout(()=>tick(n=>n+1),Math.max(0,activityExpiry(data)-Date.now())))
   return()=>timers.forEach(clearTimeout)
  },[q.data,children.data])
  useEffect(()=>{if(!poll||!supported||typeof host.onEvent!=='function')return;return host.onEvent('gateway.ready',event=>{
@@ -735,7 +775,7 @@ function observeIdle(previous,activity,allowed){
  const executing=new Map(),since=null
  if(!allowed||!activity||activity.waiting)return {executing,since,activity}
  if(previous?.activity===activity)return previous
- const fresh=previous?.activity&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
+ const fresh=previous?.activity&&activity.started>=previous.activity.started&&activity.observedAt<activityExpiry(previous.activity)
  const history=fresh?previous:null,sessions=activity.sessions||[]
  const byId=new Map(sessions.map(r=>[r.id,r]))
  if(!activity.rosterKnown||[...(history?.executing||[])].some(([id,source])=>byId.has(id)&&byId.get(id).source!==source))return {executing,since,activity}
@@ -753,7 +793,7 @@ const elapsedMinutes=(clock,since)=>Math.max(0,Math.floor((clock-since*1000)/600
 function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,projection,protocol,...props}){
  const tr=useTranslator(),v3=protocol===3,{activity,conflict}=useProfileInputWaiting(protocol?owner:null,rest,true,v3),waiting=v3?projection.waiting:activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
  const previous=history.current?.key===attentionKey?history.current:null
- const continuedWait=!v3&&waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
+ const continuedWait=!v3&&waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt<activityExpiry(previous.activity)
  const waitingSince=v3?projection.waitingSince:waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
  useEffect(()=>()=>onActivity(ownerName,attentionKey,undefined,null),[ownerName,attentionKey,onActivity])
  useEffect(()=>{if(v3){onActivity(ownerName,attentionKey,activity,null,conflict);return}const next=observeIdle(history.current?.key===attentionKey?history.current:null,activity,idleAllowed);history.current={...next,key:attentionKey,waitingSince};onActivity(ownerName,attentionKey,activity,next.since,conflict)},[ownerName,attentionKey,onActivity,activity,idleAllowed,conflict,v3,v3?null:waitingSince])
@@ -1522,21 +1562,22 @@ function normalizeStatusEvidence(row,started){
   children:facts('children','children',x=>wireId(x?.parent_sid)&&wireId(x.child_sid)&&wireId(x.subagent_hash)&&['working','running','starting','queued','recent'].includes(x.phase)?{sid:x.child_sid,parent:x.parent_sid,phase:x.phase}:null,300000),
   background:facts('background_parents','background',x=>wireId(x)?x:null,0)}
 }
-function snapshotReason(q,now,enabled){
+function snapshotReason(q,now,enabled,ttl){
  if(q.isError)return 'requestError'
  if(q.data===undefined)return enabled?'pending':'unavailable'
  if(!Array.isArray(q.data))return 'requestError'
- if(!Number.isFinite(q.dataUpdatedAt)||now-q.dataUpdatedAt>=STATUS_TTL||q.dataUpdatedAt>now+1000)return 'expired'
+ if(!Number.isFinite(q.dataUpdatedAt)||now-q.dataUpdatedAt>=ttl||q.dataUpdatedAt>now+1000)return 'expired'
  return null
 }
-function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
+function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push){
+ const ttl=push?PUSH_EVIDENCE_TTL:STATUS_TTL
  const scope=JSON.stringify([connection,profile,epoch,generation]), current=useRef(scope);current.current=scope
  const sameScope=()=>current.current===scope&&matchesGatewayScope(connection,profile,epoch,generation)
  const history=useRef(null);if(history.current?.scope!==scope)history.current={scope,starts:new Map(),idleFences:new Map(),estimateFences:new Map(),oneshotFences:new Map(),statusRefresh:0}
  const statusHistory=history.current
  const [clock,tick]=useState(()=>Date.now())
  const enabled=!!profile&&typeof rest==='function'
- const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation,3],enabled,retry:false,staleTime:STATUS_TTL,refetchInterval:5000,refetchOnWindowFocus:true,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation,3],enabled,retry:false,staleTime:push?30000:STATUS_TTL,refetchInterval:push?30000:5000,refetchOnWindowFocus:'always',refetchOnReconnect:'always',queryFn:async({signal}={})=>{
  try{
   const sampledAt=Date.now(),isV3=data=>Array.isArray(data)&&data.some(row=>row?.evidence_version===3)
   const data=await readFleet(rest,'/status',10000,connection,()=>!signal?.aborted&&history.current===statusHistory&&sameScope(),isV3,statusHistory.protocol===1)
@@ -1551,7 +1592,7 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
   }
   statusHistory.protocol=data.length?1:statusHistory.protocol??(fleetSources.has(connection)?3:undefined)
   const {rows}=partitionRailSnapshot(data),samples=new Map()
-  const starts=history.current.starts,now=Date.now();if(history.current.lastAt&&now-history.current.lastAt>STATUS_TTL)starts.clear();history.current.lastAt=now
+  const starts=history.current.starts,now=Date.now();if(history.current.lastAt&&now-history.current.lastAt>ttl)starts.clear();history.current.lastAt=now
   for(const row of rows.values()){
    const status=railStatus(row),since=backendIdleStart(row)
    const proof=oneshotProof(row,sampledAt,now)
@@ -1574,19 +1615,19 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
  useEffect(()=>{
   if(!enabled||gateway!=='open'||typeof host.onEvent!=='function')return
   return host.onEvent('gateway.ready',event=>{
-   if((event?.connectionId??null)!==connection||event?.profile!==profile||!sameScope()||!snapshotReason(q,Date.now(),enabled))return
+   if((event?.connectionId??null)!==connection||event?.profile!==profile||!sameScope()||!push&&!snapshotReason(q,Date.now(),enabled,ttl))return
    void q.refetch({cancelRefetch:false})
   })
- },[enabled,gateway,scope,q.data,q.dataUpdatedAt,q.isError,q.refetch])
+ },[enabled,gateway,scope,push,ttl,q.data,q.dataUpdatedAt,q.isError,q.refetch])
  useEffect(()=>{const update=()=>{if(!document.hidden)tick(Date.now())};const timer=setInterval(update,1000);document.addEventListener('visibilitychange',update);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',update)}},[])
  const {starts,idleFences,estimateFences,oneshotFences}=history.current
- const now=Date.now(),reason=snapshotReason(q,now,enabled)
+ const now=Date.now(),reason=snapshotReason(q,now,enabled,ttl)
  const lastSuccessAt=Array.isArray(q.data)&&q.dataUpdatedAt>0&&q.dataUpdatedAt<=now+1000?q.dataUpdatedAt:null
  const snapshot=React.useMemo(()=>reason?emptyRailSnapshot:partitionRailSnapshot(q.data),[reason,q.data])
  if(reason)starts.clear()
  const rows=new Map()
  for(const [name,row] of snapshot.rows){
-  if(row.evidence_version===3){if(now>=row.started&&now-row.started<STATUS_TTL)rows.set(name,row);continue}
+  if(row.evidence_version===3){if(now>=row.started&&now-row.started<ttl)rows.set(name,row);continue}
   const status=railStatus(row),since=backendIdleStart(row),start=starts.get(name)
   if(status==='idle'&&validIdleStart(since,now))rows.set(name,{...row,presentationIdleSince:since})
   else if(status==='online_unobserved'&&sharedIdleHistory(row)&&start)rows.set(name,{...row,presentationIdleSince:start.since,idleSampledAt:start.sampledAt,historicalIdle:true})
@@ -1598,7 +1639,7 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
 }
 // Owner-scoped evidence in, one projection out. Covered A rows override overlapping
 // journal facts: v3 has remaining TTL, not an event age that can prove a later open.
-function projectEvidence(sample,row,previous,now,unread){
+function projectEvidence(sample,row,previous,now,unread,statusTTL){
  const states=Object.create(null),live=freshActivity(sample?.live,now),roster=freshActivity(sample?.roster,now),rpc=new Map((live?.sessions||[]).map(r=>[r.id,r]))
  const turns=row?.turns||[],group=new Map(),ambiguous=new Set(),parentByChild=new Map(),phaseByChild=new Map(),rosterParents=new Map(roster?.parents),childrenByParent=new Map()
  let partial=false
@@ -1652,9 +1693,9 @@ function projectEvidence(sample,row,previous,now,unread){
  for(const t of turns)if(t.until>now&&!covered.has(t.group))mark(t.sid,t.phase)
  const background=[...new Set(row?.background||[])].filter(sid=>!isChild(sid)&&!ambiguous.has(sid))
  for(const sid of background)if(!states[sid])states[sid]='background'
- const availUntil=Math.min((row?.started??0)+STATUS_TTL,(live?.started??0)+ACTIVITY_TTL,(roster?.started??0)+ACTIVITY_TTL)
+ const availUntil=Math.min((row?.started??0)+statusTTL,activityExpiry(live),activityExpiry(roster))
  const waiting=hands.size>0,active=working.size>0||starting.size>0
- const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&idle.size>0&&live?.canonical&&live.complete&&roster?.complete&&statusSources.every(k=>row?.coverage[k]==='ok')
+ const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&idle.size>0&&live?.canonical&&live.complete&&roster?.complete&&statusSources.every(k=>k==='background'||row?.coverage[k]==='ok')
  const dataset=row&&JSON.stringify([row.source_id,row.server_epoch,row.dataset_id])
  const idleSince=scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&[...idle].some(x=>previous.idle.has(x))?previous.idleSince:now/1000):null
  const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
@@ -1929,7 +1970,7 @@ function restoreSnapshotLedger(state,saved){
 }
 // Backend presentation class: 'bot_chat' (canonical Bot Chat lineage) or 'hidden' (group-chat plumbing).
 const sessionKind=k=>k==='bot_chat'||k==='hidden'?k:null
-function useCompletion(storage,rest,{connection,profile,epoch:activation,generation:scopeGeneration},showCron,hiddenMessagingSources,preferences,showBotChat=false){
+function useCompletion(storage,rest,{connection,profile,epoch:activation,generation:scopeGeneration,gateway},showCron,hiddenMessagingSources,preferences,showBotChat,push){
  const tr=useTranslator()
  const focusIdAtom=host.state.focusedStoredSessionId,focusOwnerAtom=host.state.focusedSessionOwner
  const focusedId=useSyncExternalStore(fn=>focusIdAtom?.subscribe?.(fn)||(()=>{}),()=>focusIdAtom?.get?.()??null,()=>null)
@@ -1940,7 +1981,7 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
  if(!ref.current||ref.current.scope!==scope)ref.current={scope,ready:false,failed:false,baseline:null,known:null,gap:false,rows:[],observed:new Map(),cleared:new Map(),queue:Promise.resolve()}
  const state=ref.current,sameScope=()=>ref.current===state&&matchesGatewayScope(connection,profile,activation,scopeGeneration)
  const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration,3]
- const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,refetchOnWindowFocus:false,refetchOnReconnect:false,refetchInterval:15000,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,staleTime:push?60000:0,refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchInterval:push?60000:15000,queryFn:async({signal}={})=>{
   const data=await readFleet(rest,'/completion-snapshot',30000,connection,()=>!signal?.aborted&&sameScope(),data=>data?.version===3,state.protocol===2,(data,routes)=>{
    const snapshot=validateCompletionV3(data)
    acceptFleetSource(connection,snapshot.source_id)
@@ -1949,6 +1990,12 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
   state.protocol=data?.version
   return data?.version===3?data:validateSnapshot(data)
  }})
+ useEffect(()=>{
+  if(!profile||typeof rest!=='function'||gateway!=='open'||typeof host.onEvent!=='function')return
+  return host.onEvent('gateway.ready',event=>{
+   if((event?.connectionId??null)===connection&&event?.profile===profile&&sameScope())void q.refetch({cancelRefetch:false})
+  })
+ },[profile,rest,gateway,state,q.refetch])
  const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
  const v3=useCompletionV3(storage,connection,JSON.stringify([connection,profile,activation,scopeGeneration]),()=>matchesGatewayScope(connection,profile,activation,scopeGeneration),q,queryClient,snapshotKey,{id:focusIdAtom,owner:focusOwnerAtom,currentId:focusedId,currentOwner:focusedOwner},showCron,showBotChat,hiddenMessagingSources)
  const observedSources=data=>(data?.profiles||[]).flatMap(p=>data.version===3?p.events?.map(e=>e.source)??[]:p.status==='ok'?p.rows.map(r=>r.session_source):[])
@@ -2173,13 +2220,13 @@ function useRecentPrewarm({connection,profile,activation,generation,owners,ready
  },[connection,profile,activation,generation,selectedRef,botChat])
  React.useLayoutEffect(()=>{latest.current={owners,ready};wake.current?.()})
 }
-function Rail({storage,rest,preferences,lastQuotes}){
+function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
  const tr=useTranslator()
  const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.gatewayProfile)
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const activityScopeNow=useActivityScope()
- const completion=useCompletion(storage,rest,activityScopeNow,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat)
- const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
+ const activityScopeNow=useActivityScope(),push=useStatusPush(subscribeStatus,activityScopeNow)
+ const completion=useCompletion(storage,rest,activityScopeNow,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat,push)
+ const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow,push)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
   if(activity&&!activity.live&&Array.isArray(activity.background)&&(activity.working||activity.background.length||activity.waiting)){
@@ -2240,7 +2287,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
   const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data,protocol])
   if(v3){
    const target=targetFor(p.name),row=office.rows.get(target),sample=activityMap[attentionKey]?.activity,now=Date.now()
-   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target))
+   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target),push?PUSH_EVIDENCE_TTL:STATUS_TTL)
    nextProjections.set(attentionKey,projection)
    const statusReason=projection.status==='unknown'?office.reason??office.invalidOwners.get(target)??(row?'backendUnknown':'missing'):projection.status==='online_unobserved'?'onlineUnobserved':null
    return {...p,index,target,attentionKey,...projection,projection,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
@@ -2295,7 +2342,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
  if(!q.data?.length) return jsx('p',{children:tr('settings.noProfiles')})
  const completionError=completion.error||(completion.coverageReady&&profiles.some(p=>!completion.covers(p.name))?tr('completion.profilePartial'):null)
  const lastStatus=office.reason&&office.lastSuccessAt?tr('status.railReason.lastSuccess',new Date(office.lastSuccessAt).toLocaleString()):''
- return jsxs('div',{style:{height:'100%',minHeight:0,display:'flex',flexDirection:'column'},children:[jsxs('div',{'data-profile-rail':true,'aria-label':'SessionCrew',style:{...s.rail,gap:profileRailGap(settings.developerMode),height:'auto',flex:'1 1 auto',minHeight:0,width:'100%',position:'relative',alignItems:'flex-start',overflowX:'hidden',scrollbarWidth:'none'},children:[jsx('style',{children:'[data-profile-rail]::-webkit-scrollbar{display:none}'+avatarContextCss}),...profiles.map(p=>{
+ return jsx(StatusPushContext.Provider,{value:push,children:jsxs('div',{style:{height:'100%',minHeight:0,display:'flex',flexDirection:'column'},children:[jsxs('div',{'data-profile-rail':true,'aria-label':'SessionCrew',style:{...s.rail,gap:profileRailGap(settings.developerMode),height:'auto',flex:'1 1 auto',minHeight:0,width:'100%',position:'relative',alignItems:'flex-start',overflowX:'hidden',scrollbarWidth:'none'},children:[jsx('style',{children:'[data-profile-rail]::-webkit-scrollbar{display:none}'+avatarContextCss}),...profiles.map(p=>{
   const name=displayName(p),activity=v3?null:completion.activityFor(p.name),metadata=v3?{children:p.children,presentation_count:p.childCount}:completion.childMetadataFor(p.name),metadataLabel=(v3?p.childCount:metadata?.presentation_count)?tr('activity.childDisclaimer'):'',epoch=selectionEpoch.current,selectionKey=JSON.stringify([connectionId,profile,p.name]),active=selected?.key===selectionKey,compact=active&&selected.mode!=='panel',quick=compact&&selected.mode==='quick'
   const statusDetail=p.statusReason&&(p.statusReason==='onlineUnobserved'?tr('status.onlineUnobserved'):tr('status.railReason.'+p.statusReason))
   const statusDetails=[statusDetail,p.statusReason===office.reason?lastStatus:''].filter(Boolean)
@@ -2332,6 +2379,13 @@ function Rail({storage,rest,preferences,lastQuotes}){
     active?jsx(Recent,{owner,phase,completion,projection:p.projection,protocol,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
     active?jsx(Launchers,{parentContentRef,owner,ownerName:name,isCurrent,getLiveOwner,isLaunching,beginLaunch,onDismiss:()=>{if(owner&&getLiveOwner(launchDestination(owner)))select(null)},createdProjects,unknownProjects,dialogActive,statusDialog,rowLayer,rowChanges,refreshRowChanges,projectOpen:projectOwner===selectionKey,setProjectOpen:open=>setProjectOwner(open?selectionKey:null),onOpened:()=>{if(isCurrent())select(null)},pending},'launch:'+JSON.stringify([connectionId,p.name,owner?.route])):null
    ]},'panel')]})},p.name)
- })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})
+ })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})})
 }
-export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register(ctx){pluginI18n=typeof ctx.i18n?.register==='function'&&typeof ctx.i18n?.t==='function'?ctx.i18n:null;pluginI18n?.register(messages);const rest=typeof ctx.rest==='function'?(path,opts)=>ctx.rest(path,opts):null;const preferences=createPreferences(ctx.storage),lastQuotes=new Map();ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})});ctx.register({id:'rail',area:'panes',title:'SessionCrew',data:{placement:'left',dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px'},render:()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes})})})})}}
+export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register(ctx){
+ pluginI18n=typeof ctx.i18n?.register==='function'&&typeof ctx.i18n?.t==='function'?ctx.i18n:null;pluginI18n?.register(messages)
+ const rest=typeof ctx.rest==='function'?(path,opts)=>ctx.rest(path,opts):null
+ const subscribeStatus=typeof ctx.onEvent==='function'?ctx.onEvent.bind(ctx):typeof host.onEvent==='function'?host.onEvent.bind(host):null
+ const preferences=createPreferences(ctx.storage),lastQuotes=new Map()
+ ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})})
+ ctx.register({id:'rail',area:'panes',title:'SessionCrew',data:{placement:'left',dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px'},render:()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribeStatus})})})})
+}}

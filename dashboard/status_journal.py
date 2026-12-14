@@ -99,9 +99,9 @@ def journal_dir(home, *, create=False):
 
 
 @contextmanager
-def _database(home, *, write):
+def _database(home, *, write, create=True):
     path = journal_dir(home) / 'status-v1.sqlite3'
-    if write:
+    if write and create:
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
@@ -137,6 +137,15 @@ def _database(home, *, write):
             db.rollback()
         finally:
             db.close()
+
+
+def config_stamp(home):
+    """Fingerprint only filesystem metadata, not the profile's config contents."""
+    try:
+        info = _owned(home / 'config.yaml')
+    except FileNotFoundError:
+        return 'absent'
+    return framed_hash(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _meta(db, home, fingerprint, *, write):
@@ -178,6 +187,10 @@ def _meta(db, home, fingerprint, *, write):
     return dict(meta)
 
 
+def _expired_ends(db, now):
+    return db.execute('SELECT COALESCE(MAX(seq),0) FROM ends WHERE terminal_ms<=?', (now - DAY_MS,)).fetchone()[0]
+
+
 def _gap(db):
     db.execute('UPDATE meta SET gap_epoch=gap_epoch+1')
 
@@ -185,11 +198,11 @@ def _gap(db):
 def _prune(db, now):
     db.execute('''DELETE FROM facts WHERE rowid IN
         (SELECT rowid FROM facts WHERE last_ms<=? ORDER BY last_ms LIMIT 128)''', (now - DAY_MS,))
-    # Prune only a prefix. At most 128 physical deletes on a callback; the
-    # read projection separately enforces the age limit when no writer runs.
+    # Prune the bounded completion prefix, including older rows on upgrade.
+    # The read projection also enforces the age limit when no writer runs.
     high, low = db.execute('SELECT high_water,pruned_through FROM meta').fetchone()
-    age_low = db.execute('SELECT COALESCE(MAX(seq),0) FROM ends WHERE terminal_ms<=?', (now - 7 * DAY_MS,)).fetchone()[0]
-    cutoff = min(low + 128, max(low, age_low, high - MAX_ENDS))
+    age_low = _expired_ends(db, now)
+    cutoff = max(low, age_low, high - MAX_ENDS)
     if cutoff > low:
         db.execute('DELETE FROM ends WHERE seq<=?', (cutoff,))
         db.execute('UPDATE meta SET pruned_through=?', (cutoff,))
@@ -250,15 +263,23 @@ if hasattr(os, 'register_at_fork'):
     os.register_at_fork(after_in_child=_after_fork)
 
 
-def record(home, event, now_ms):
-    """Commit one sanitized event, or initialize an empty dataset with event=None."""
+def record(home, event, now_ms, *, observing=None):
+    """Commit a sanitized event and/or the producer's config observation."""
     if type(now_ms) is not int or not 0 < now_ms < MAX_INT - DAY_MS:
         return False
     try:
         fingerprint = native_fingerprint(home)
-        journal_dir(home, create=True)
-        with _database(home, write=True) as db:
-            meta = _meta(db, home, fingerprint, write=True)
+        create = event is not None or observing is not False
+        if create:
+            journal_dir(home, create=True)
+        with _database(home, write=True, create=create) as db:
+            meta = _meta(db, home, fingerprint, write=create)
+            if observing is not None:
+                marker = None if observing is False else framed_hash(meta['dataset_id'], observing)
+                if marker != meta.get('observer_stamp'):
+                    if 'observer_stamp' not in meta:
+                        db.execute('ALTER TABLE meta ADD COLUMN observer_stamp TEXT')
+                    db.execute('UPDATE meta SET observer_stamp=?', (marker,))
             with _failure_lock:
                 pending = tuple(_failures.get(home, (0, 0)))
             if pending[0] > pending[1]:
@@ -288,12 +309,15 @@ def read_snapshot(home, now_ms, *, live=False):
         with _database(home, write=False) as db:
             meta = _meta(db, home, fingerprint, write=False)
             if live:
+                try:
+                    meta['observing'] = meta.get('observer_stamp') == framed_hash(meta['dataset_id'], config_stamp(home))
+                except OSError:
+                    meta['observing'] = False
                 facts = [dict(row) for row in db.execute('SELECT * FROM facts WHERE last_ms>? LIMIT ?',
                                                         (now_ms - DAY_MS, MAX_FACTS))]
                 ends = []
             else:
-                meta['pruned_through'] = max(meta['pruned_through'], meta['high_water'] - MAX_ENDS,
-                    db.execute('SELECT COALESCE(MAX(seq),0) FROM ends WHERE terminal_ms<=?', (now_ms - 7 * DAY_MS,)).fetchone()[0])
+                meta['pruned_through'] = max(meta['pruned_through'], meta['high_water'] - MAX_ENDS, _expired_ends(db, now_ms))
                 ends = [dict(row) for row in db.execute('SELECT * FROM ends WHERE seq>? ORDER BY seq LIMIT ?',
                                                        (meta['pruned_through'], MAX_ENDS))]
                 facts = []

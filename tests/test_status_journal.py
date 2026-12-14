@@ -114,8 +114,11 @@ def test_writer_restart_timeout_retention_and_native_identity(fixture, monkeypat
     assert j.record(home, start._replace(epoch='new', opening=False, terminal='completed'), now + j.TURN_MS + 1)
     assert j.read_snapshot(home, now + j.TURN_MS + 1).meta['high_water'] == 0
     assert j.record(home, start._replace(opening=False, terminal='completed'), now + j.TURN_MS + 2)
-    assert len(j.read_snapshot(home, now + j.TURN_MS + 3).ends) == 1
-    assert not j.read_snapshot(home, now + 8 * j.DAY_MS).ends
+    terminal = now + j.TURN_MS + 2
+    cutoff = terminal + j.DAY_MS
+    assert len(j.read_snapshot(home, cutoff - 1).ends) == 1
+    assert not j.read_snapshot(home, cutoff).ends
+    assert not j.read_snapshot(home, cutoff + 1).ends
     monkeypatch.setattr(j, 'MAX_ENDS', 2)
     for i in range(4):
         _done(j, home, now + j.TURN_MS + 5 + i * 2, f'c-{i}')
@@ -128,6 +131,23 @@ def test_writer_restart_timeout_retention_and_native_identity(fixture, monkeypat
     assert j.record(home, None, now)
     new = j.read_snapshot(home, now)
     assert new.meta['dataset_id'] != old.meta['dataset_id'] and new.meta['high_water'] == 0
+
+
+def test_completion_retention_prunes_storage_at_exactly_24_hours(fixture):
+    home, j, now = fixture
+    _done(j, home, now, 'old')
+    _done(j, home, now + 1, 'recent')
+    cutoff = now + 1 + j.DAY_MS
+    assert j.record(home, None, cutoff - 1)
+    with j._database(home, write=False) as db:
+        assert db.execute('SELECT seq FROM ends ORDER BY seq').fetchall()[0][0] == 1
+    assert j.record(home, None, cutoff)
+    with j._database(home, write=False) as db:
+        assert [row[0] for row in db.execute('SELECT seq FROM ends ORDER BY seq')] == [2]
+        assert tuple(db.execute('SELECT pruned_through,high_water FROM meta').fetchone()) == (1, 2)
+    assert j.record(home, None, cutoff + 1)
+    with j._database(home, write=False) as db:
+        assert not db.execute('SELECT seq FROM ends').fetchall()
 
 
 def test_capacity_drop_does_not_evict_live_keys_or_refresh_duplicates(fixture, monkeypatch):

@@ -212,8 +212,9 @@ def _live(j, store, lookup, now, started):
         prev = turns.get(sid)
         if prev is None or ttl > prev['ttl_ms']:
             turns[sid] = {'sid': sid, 'group': info.group, 'phase': 'working', 'ttl_ms': ttl}
-    # The public lease reader conflates empty with error; unmatched leases are candidates only.
-    if not leases or leases - valid_leases or len(leases) > _MAX_LIVE:
+    # Leases are positive corroboration only. An opted-in, gap-free journal
+    # supplies the negative observation the lease API cannot distinguish from an error.
+    if not j.meta['observing'] or leases - valid_leases or len(leases) > _MAX_LIVE:
         partial.add('turns')
 
     edges = {}

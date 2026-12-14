@@ -12,7 +12,13 @@ export const activeRow=(id,status,source='cli')=>({id,session_key:id,source,stat
 export const act=React.act
 export async function until(fn){const start=performance.now();while(performance.now()-start<3000){await act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('Timed out: '+document.body.textContent)}
 
-export async function railFixture({names=['alpha','beta'],status,completion,request}){
+export async function railFixture({names=['alpha','beta'],status,completion,request,events=false}){
+ const listeners=new Map()
+ const onEvent=(type,fn)=>{
+  if(!listeners.has(type))listeners.set(type,new Set())
+  listeners.get(type).add(fn)
+  return()=>listeners.get(type).delete(fn)
+ }
  const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid',pretendToBeVisual:true})
  globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  // JSDOM has no layout; supply the rail slot's width so AvatarLayers can render shadows.
@@ -25,7 +31,7 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
   if(method==='session.list')return {scope:params.scope,sessions:params.scope==='stored'?[{id:'one',title:'One',source:'cli'},{id:'two',title:'Two',source:'cli'}]:[]}
   if(method==='projects.tree')return {projects:[]}
   return {sessions:[]}
- },openSession:async()=>{}}
+ },openSession:async()=>{},...(events?{onEvent}:{})}
  const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}}),useValue=a=>React.useSyncExternalStore(a.subscribe,a.get,a.get)
  const sdk={host,useValue,useQuery,useQueryClient,gatewayActivationEpoch:epoch.get,useGatewayActivationEpoch:()=>useValue(epoch),...createPopoverFixture(React)}
  const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
@@ -33,7 +39,7 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
  const saved={'display-settings-v1':{developerMode:true,hideOffline:false,showCron:false,hiddenProfiles:[]}},storageCalls=[]
  const storage={get:async k=>{storageCalls.push(['get',k]);return structuredClone(saved[k])},set:async(k,v)=>{storageCalls.push(['set',k]);saved[k]=structuredClone(v)}}
  let contribution,settingsPage
- mod.namespace.default.register({storage,rest:async(path,opts)=>{
+ mod.namespace.default.register({storage,...(events==='context'?{onEvent}:{}),rest:async(path,opts)=>{
   restCalls.push(path)
   if(path==='/status'||path==='/completion-snapshot'){
    assert.equal(opts.method,'GET');assert.equal(Object.hasOwn(opts,'body'),false)
@@ -44,6 +50,8 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
  },register:x=>contribution=x,registerSettingsPage:x=>settingsPage=x})
  const root=createRoot(document.getElementById('root'))
  return {state,epoch,routes,calls,restCalls,saved,storage,storageCalls,client,
+  listeners:type=>listeners.get(type)?.size??0,
+  emit:(type,fields={})=>{for(const fn of [...listeners.get(type)??[]])fn({type,...fields})},
   mount:()=>act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render(),settingsPage.render()))),
   close:async()=>{await act(async()=>root.unmount());client.clear();dom.window.close()},
   refresh:key=>act(async()=>client.refetchQueries({queryKey:['sessioncrew',key],type:'active'})),

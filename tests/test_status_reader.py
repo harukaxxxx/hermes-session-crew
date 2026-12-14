@@ -1,6 +1,7 @@
 """Phase 2 API and hook projection against disposable Hermes-created stores."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -76,6 +77,8 @@ def fleet(tmp_path, monkeypatch):
         (home / 'profile.yaml').write_text(f'display_name: {home.name}\n', encoding='utf-8')
     current = [a]
     observer = load('__init__.py', package=True)
+    push = observer._push_status_change
+    monkeypatch.setattr(observer, '_push_status_change', lambda: None)
     api = load('dashboard/plugin_api.py')
     for module in (observer, api):
         monkeypatch.setattr(module, 'get_hermes_home', lambda: current[0])
@@ -85,7 +88,7 @@ def fleet(tmp_path, monkeypatch):
                         lambda **kw: SimpleNamespace(running=True, source='multiplexer', probe_error=False))
     app = FastAPI()
     app.include_router(api.router)
-    return SimpleNamespace(root=root, a=a, b=b, home=current, observer=observer, api=api, client=TestClient(app))
+    return SimpleNamespace(root=root, a=a, b=b, home=current, observer=observer, api=api, client=TestClient(app), push=push)
 
 
 def activated(fleet, value=True):
@@ -261,6 +264,77 @@ def test_children_and_failed_or_unmatched_turns_do_not_complete(fleet):
     alpha = completions(fleet)['profiles'][1]
     assert [item for item in alpha['rows'] if not item.get('excluded')] == []
     assert alpha['rows'][-1] == {'seq': alpha['high_water'], 'excluded': True}
+
+
+def test_empty_lease_coverage_requires_current_opt_in_and_a_gap_free_journal(fleet, monkeypatch):
+    status = fleet.api._status
+    monkeypatch.setattr(status, '_leases', lambda store: set())
+    config = fleet.a / 'config.yaml'
+    config.write_text('plugins: {entries: {sessioncrew: {settings: {observe_status: true}}}}\n')
+    j = status.journal
+    now = time.time_ns() // 1_000_000
+    assert j.record(fleet.a, None, now)  # Pre-tuning journal has no producer marker.
+    before = rows(fleet)['alpha']
+    assert before['coverage']['turns'] == 'partial'
+    ctx = activated(fleet)
+    row = rows(fleet)['alpha']
+    assert row['dataset_id'] == before['dataset_id']
+    assert row['coverage']['turns'] == 'ok' and not row['turns']
+    assert rows(fleet)['beta']['coverage']['turns'] == 'unavailable'
+
+    config.write_text(config.read_text().replace('true', 'false'))
+    assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'  # No hook or reload needed to distrust it.
+    assert not activated(fleet, False).hooks
+    assert not j.read_snapshot(fleet.a, now, live=True).meta['observing']
+    config.write_text(config.read_text().replace('false', 'true'))
+    ctx.turn('same', 'one')
+    assert rows(fleet)['alpha']['coverage']['turns'] == 'ok'
+    ctx.end('same', 'one')
+    ctx.end('same', 'one', completed=False, failed=True)
+    assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'
+
+
+def test_status_push_only_after_commit_and_coalesces_across_observers(fleet, monkeypatch):
+    from hermes_cli import plugin_events
+
+    timers, events = [], []
+    slot = f'_sessioncrew_status_push_{os.getpid()}'
+    monkeypatch.setitem(sys.modules, slot, None)
+    monkeypatch.delitem(sys.modules, slot)
+    monkeypatch.setattr(fleet.observer, '_push_status_change', fleet.push)
+
+    class Timer:
+        def __init__(self, delay, callback):
+            assert delay == .25
+            self.callback = callback
+            self.daemon = False
+
+        def start(self):
+            assert self.daemon is True
+            timers.append(self.callback)
+
+    observed = []
+
+    def broadcast(*args):
+        events.append(args)
+        snapshot = rows(fleet)
+        observed.extend(profile for profile in ('alpha', 'beta') if snapshot[profile]['turns'])
+        raise OSError('transport unavailable')
+
+    monkeypatch.setattr(fleet.observer.threading, 'Timer', Timer)
+    monkeypatch.setattr(plugin_events, 'broadcast_plugin_event', broadcast)
+    a = activated(fleet)
+    a.turn('same', 'first')
+    fleet.home[0] = fleet.b
+    b = activated(fleet)
+    b.turn('same', 'second')
+    assert events == [] and len(timers) == 1
+    timers.pop()()
+    assert events == [('sessioncrew', 'status.changed', {})]
+    assert observed == ['alpha', 'beta']
+    monkeypatch.setattr(fleet.observer, 'record', lambda *a, **kw: False)
+    b.turn('same', 'write-failed')
+    assert timers == []
 
 
 def test_native_reader_lease_only_never_counts_then_renews_observation(fleet, monkeypatch):

@@ -2,7 +2,10 @@
 import importlib.util
 import os
 from pathlib import Path
+import sys
+import threading
 import time
+from types import ModuleType
 import uuid
 
 from hermes_constants import PROFILE_ID_RE, get_default_hermes_root, get_hermes_home, named_profile_is_live
@@ -50,9 +53,72 @@ def _storage(home):
         return journal_dir(home)
 
 
+class _StatusPush:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = self.pending = False
+
+    def schedule(self):
+        with self.lock:
+            self.pending = True
+            if self.running:
+                return
+            self.running = True
+        self._arm()
+
+    def _arm(self):
+        try:
+            timer = threading.Timer(.25, self._send)
+            timer.daemon = True
+            timer.start()
+        except Exception:
+            with self.lock:
+                self.running = False
+
+    def _send(self):
+        with self.lock:
+            self.pending = False
+        try:
+            from hermes_cli.plugin_events import broadcast_plugin_event
+            broadcast_plugin_event('sessioncrew', 'status.changed', {})
+        except Exception:
+            pass  # A lost hint is repaired by polling.
+        finally:
+            with self.lock:
+                again = self.running = self.pending
+            if again:
+                self._arm()
+
+
+# Hermes loads a separate module namespace per profile. Share only this
+# plugin's process-local coalescer; a fork gets a different slot and lock.
+def _push_status_change():
+    key = f'_sessioncrew_status_push_{os.getpid()}'
+    slot = sys.modules.get(key)
+    if slot is None:
+        candidate = ModuleType(key)
+        candidate.__dict__['push'] = _StatusPush()
+        slot = sys.modules.setdefault(key, candidate)
+    slot.__dict__['push'].schedule()
+
+
+def _observer_stamp(ctx, home):
+    try:
+        before = _journal.config_stamp(home)
+        enabled = ctx.get_config('observe_status', False) is True
+        return enabled, before if enabled and before == _journal.config_stamp(home) else False
+    except OSError:
+        # Unsafe or inaccessible metadata cannot support negative evidence.
+        return ctx.get_config('observe_status', False) is True, False
+
+
 def register(ctx):
     try:
-        if ctx.get_config('observe_status', False) is not True or (home := _active_home()) is None:
+        if (home := _active_home()) is None:
+            return
+        enabled, observing = _observer_stamp(ctx, home)
+        if not enabled:
+            record(home, None, time.time_ns() // 1_000_000, observing=False)
             return
         info = home.stat()
         identity = info.st_dev, info.st_ino
@@ -63,10 +129,15 @@ def register(ctx):
     def emit(kind, key, sid, opening, **fields):
         nonlocal stamp
         try:
-            if ctx.get_config('observe_status', False) is not True or _active_home() != home:
+            if _active_home() != home:
                 return
             current = home.stat()
             if (current.st_dev, current.st_ino) != identity:
+                return
+            enabled, config = _observer_stamp(ctx, home)
+            now = time.time_ns() // 1_000_000
+            if not enabled:
+                record(home, None, now, observing=False)
                 return
             pid = os.getpid()
             if stamp[0] != pid:
@@ -74,7 +145,8 @@ def register(ctx):
             if kind == 'turn':
                 fields['is_child'] = in_delegated_child()
             _storage(home)
-            record(home, Event(kind, stamp[1], key, sid, opening, **fields), time.time_ns() // 1_000_000)
+            if record(home, Event(kind, stamp[1], key, sid, opening, **fields), now, observing=config):
+                _push_status_change()
         except Exception:
             # Hooks never veto or leak exception text/payloads to the host.
             return
@@ -140,6 +212,6 @@ def register(ctx):
         ctx.register_hook(callback.__name__, callback, hold_stream=False)
     try:
         _storage(home)
-        record(home, None, time.time_ns() // 1_000_000)
+        record(home, None, time.time_ns() // 1_000_000, observing=observing)
     except Exception:
         pass
