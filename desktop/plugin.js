@@ -132,6 +132,7 @@ const messages = {
       onlineUnobserved: "online",
       historicalIdle: "Elapsed since last confirmed idle; current activity unknown",
       observedIdle: "Elapsed since work was observed to end; other activity may be unknown",
+      observedSessionIdle: "Elapsed since an owned session was observed idle; other activity may be unknown",
       lastActivityElapsed: "Elapsed since last recorded session activity; idle not confirmed",
       inputWaitElapsed: "Elapsed since the current input wait was first observed",
       unreadCompletionElapsed: "Elapsed since an unread completion was observed; idle not confirmed",
@@ -355,6 +356,7 @@ const messages = {
       onlineUnobserved: "在線",
       historicalIdle: "自上次確認閒置起經過的時間；目前活動狀態未知",
       observedIdle: "自觀察到工作結束起經過的時間；其他活動可能未知",
+      observedSessionIdle: "自觀察到此設定檔的工作階段閒置起經過的時間；其他活動可能未知",
       lastActivityElapsed: "距上次記錄的工作階段活動已過的時間；未確認閒置",
       inputWaitElapsed: "自首次觀察到目前等待輸入起經過的時間",
       unreadCompletionElapsed: "自觀察到未讀完成起經過的時間；未確認閒置",
@@ -603,11 +605,99 @@ function useRowActivity(owner,rows){
 }
 const ACTIVITY_TTL=20000
 class OwnerActivityConflict extends Error{}
-function useProfileInputWaiting(owner,rest,poll=true){
- const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,key=JSON.stringify([generation,connection,profile,epoch,owner?.name,route])
- const supported=!!owner&&!!rest&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&route.targetProfile===owner.name
- const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:async()=>{
+const wireId=value=>typeof value==='string'&&value.length<=256&&value.trim()===value&&!!value&&!/[\x00-\x1f\x7f]/.test(value)
+const sequence=value=>Number.isSafeInteger(value)&&value>=0
+const missingActiveMethod=error=>error?.code!=null?error.code===-32601:/^(?:JSON-RPC -32601: )?Method not found(?:: session\.active_list)?$/i.test(error?.message||'')
+const inventoryReads=new Map()
+function scopedInventory(connection){
+ const scope=JSON.stringify([connection,host.state.gatewayProfile.get(),sdk.gatewayActivationEpoch?.(),activityScope.generation])
+ if(!inventoryReads.has(scope))inventoryReads.set(scope,bounded(()=>host.profileRoutes(connection),'common.routeLookup').finally(()=>inventoryReads.delete(scope)))
+ return inventoryReads.get(scope)
+}
+function canonicalActivityRoute(owner,routes){
+ const {route,connectionId}=owner
+ const actual=routeFor(route.profile,connectionId,routes)
+ return actual.targetProfile===route.targetProfile&&actual.mode===route.mode&&routes.filter(r=>r?.connectionId===connectionId).every(r=>{
+  if(r.profile===route.targetProfile&&r.targetProfile!==route.targetProfile)return false
+  return r.targetProfile!==route.targetProfile||r.mode===route.mode
+ })
+}
+// Live and roster reads share the three-request budget across activations.
+let activeOwnerPolls=0
+const ownerPollQueue=[]
+async function withOwnerPoll(task){
+ if(activeOwnerPolls<3)activeOwnerPolls++
+ else await new Promise(resolve=>ownerPollQueue.push(resolve))
+ try{return await task()}finally{const next=ownerPollQueue.shift();if(next)next();else activeOwnerPolls--}
+}
+let methodScope,liveListFallback=new Set()
+function parseLiveRows(reply,fallback){
+ if(reply?.error||!Array.isArray(reply?.sessions)||fallback&&reply.scope!=='live')return {sessions:[],complete:false}
+ const byId=new Map(),duplicates=new Set()
+ let complete=reply.sessions.length<200&&!reply.next_cursor
+ for(const r of reply.sessions.slice(0,200)){
+  if(!wireId(r?.id)){complete=false;continue}
+  if(byId.has(r.id)||duplicates.has(r.id)){complete=false;byId.delete(r.id);duplicates.add(r.id);continue}
+  const valid=wireId(r.source)&&(fallback?typeof r.running==='boolean'&&(r.session_id===undefined||r.session_id===r.id):r.id===r.session_key&&['working','waiting','starting','idle'].includes(r.status))
+  if(!valid||['oneshot','subagent'].includes(r.source)){complete=false;duplicates.add(r.id);continue}
+  byId.set(r.id,{id:r.id,source:r.source,status:fallback?(r.running?'working':null):r.status})
+ }
+ return {sessions:[...byId.values()],complete}
+}
+function parseChildRoster(reply){
+ if(reply?.error||!Array.isArray(reply?.sessions)||reply.sessions.length>200)return {parents:[],complete:false}
+ const parents=new Map(),seen=new Set();let complete=true
+ for(const r of reply.sessions){
+  if(!wireId(r?.session_id)||seen.has(r.session_id)||!sequence(r.subagents)||!sequence(r.background)||!Array.isArray(r.tasks)||r.tasks.length!==r.subagents||r.tasks.length>200||r.tasks.some(t=>!wireId(t?.subagent_id)||!wireId(t.status))||new Set(r.tasks.map(t=>t.subagent_id)).size!==r.tasks.length){
+   complete=false;if(wireId(r?.session_id)){seen.add(r.session_id);parents.delete(r.session_id)}continue
+  }
+  seen.add(r.session_id)
+  const tasks=r.tasks.filter(t=>['queued','starting','pending','running'].includes(t.status))
+  if(tasks.length!==r.tasks.length)complete=false
+  if(tasks.length)parents.set(r.session_id,tasks.map(t=>({id:t.subagent_id,kind:t.status==='running'?'recent':'queued',leased:t.status==='running'})))
+ }
+ return {parents:[...parents],complete}
+}
+const freshActivity=(data,now)=>{const elapsed=now-data?.started;return elapsed>=0&&elapsed<ACTIVITY_TTL?data:null}
+const usableActivity=(query,now)=>query.isError?null:freshActivity(query.data,now)
+async function readOwnerEvidence(owner,scope,sameScope,signal,readRoster=false){
+ owner={connectionId:owner.connectionId,name:owner.name,route:{...owner.route}}
+ return withOwnerPoll(async()=>{
+  const check=()=>{if(signal?.aborted||!sameScope())throw Error('activity scope changed')}
+  check()
+  if(typeof document!=='undefined'&&document.hidden)throw Error('activity polling paused')
+  const started=Date.now(),route=owner.route
+  // On a shared primary the v1.0.4 SDK itself passes route.profile on the
+  // wire. A descriptor-only alias cannot attest that backend authority.
+  if(route.profile!==route.targetProfile)throw new OwnerActivityConflict('unproven activity alias')
+  const confirm=async()=>{check();if(!canonicalActivityRoute(owner,await scopedInventory(owner.connectionId)))throw new OwnerActivityConflict('activity route changed');check()}
+  await confirm()
+  if(methodScope!==scope){methodScope=scope;liveListFallback=new Set()}
+  const methods=liveListFallback,routeKey=JSON.stringify(ownerRouteKey(owner))
+  const live=async()=>{
+   if(!methods.has(routeKey)){
+    try{
+     const result=await requestOwner(owner,'session.active_list',{},'background',check)
+     if(result?.error)throw result.error
+     return {...parseLiveRows(result,false),canonical:true}
+    }catch(error){if(!missingActiveMethod(error))throw error;await confirm();methods.add(routeKey)}
+   }
+   const result=await requestOwner(owner,'session.list',{scope:'live',limit:200,include_hidden:true,picker:false},'background',check)
+   return {...parseLiveRows(result,true),canonical:false}
+  }
+  const result=readRoster?parseChildRoster(await requestOwner(owner,'subagent.roster',{profile:route.targetProfile},'background',check)):await live()
+  await confirm()
+  if(Date.now()-started>=ACTIVITY_TTL)throw Error('activity expired')
+  return {...result,started,observedAt:Date.now()}
+ })
+}
+function useProfileInputWaiting(owner,rest,poll=true,v3=false){
+ const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,scope=JSON.stringify([generation,connection,profile,epoch]),key=JSON.stringify([scope,owner?.name,route,v3?3:1])
+ const supported=!!owner&&(v3||!!rest)&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&(v3||route.targetProfile===owner.name)
+ const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:async({signal}={})=>{
   const started=Date.now(),sameScope=()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation)
+  if(v3)return readOwnerEvidence(owner,scope,sameScope,signal)
+  // Old /status backend: retain Phase 1's separate row-ownership check.
   const [active,roster]=await Promise.all([requestOwner(owner,'session.active_list',{profile:owner.name}),requestOwner(owner,'subagent.roster',{profile:owner.name}).catch(()=>null)]);if(!sameScope()||!Array.isArray(active?.sessions)||active.sessions.length>200)throw Error('activity unavailable')
   const ids=[],seen=new Set();for(const r of active.sessions){if(!r||typeof r.session_key!=='string'||!r.session_key||r.session_key.length>256||r.id!==r.session_key||typeof r.source!=='string'||!r.source||!['working','waiting','starting','idle'].includes(r.status)||seen.has(r.session_key))throw Error('invalid activity');seen.add(r.session_key);ids.push(r.session_key)}
   const ownership=ids.length?await rest('/row-owners',{method:'POST',body:{ids},timeoutMs:10000}):null
@@ -626,10 +716,18 @@ function useProfileInputWaiting(owner,rest,poll=true){
   const inputWait=active.sessions.filter(r=>r.status==='waiting').map(r=>JSON.stringify([r.id,r.source])).sort()
   return {states,waiting:inputWait.length>0,inputWaitKey:JSON.stringify(inputWait),working:active.sessions.some(r=>r.status==='working'||r.status==='starting'),background:uniqueBackground,started,observedAt:Date.now(),sessions:active.sessions,rosterKnown,unmatchedBackground}
  }})
- const [,tick]=useState(0);useEffect(()=>{if(!q.data)return;const timer=setTimeout(()=>tick(n=>n+1),Math.max(0,q.data.started+ACTIVITY_TTL-Date.now()));return()=>clearTimeout(timer)},[q.data])
- useEffect(()=>{if(!poll||!supported||typeof host.onEvent!=='function')return;return host.onEvent('gateway.ready',()=>{void q.refetch({cancelRefetch:false})})},[poll,supported,key])
- const age=Date.now()-q.data?.started
- return {activity:supported&&!q.isError&&age>=0&&age<ACTIVITY_TTL?q.data:null,conflict:supported&&q.isError&&q.error instanceof OwnerActivityConflict}
+ const children=useQuery({queryKey:['sessioncrew','profile-input-waiting',key,'roster'],enabled:supported&&v3,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:({signal}={})=>readOwnerEvidence(owner,scope,()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation),signal,true)})
+ const [,tick]=useState(0);useEffect(()=>{
+  const timers=[q.data,children.data].filter(data=>Number.isFinite(data?.started)).map(data=>setTimeout(()=>tick(n=>n+1),Math.max(0,data.started+ACTIVITY_TTL-Date.now())))
+  return()=>timers.forEach(clearTimeout)
+ },[q.data,children.data])
+ useEffect(()=>{if(!poll||!supported||typeof host.onEvent!=='function')return;return host.onEvent('gateway.ready',event=>{
+  if(v3&&(typeof document!=='undefined'&&document.hidden||event?.connectionId!==connection||![profile,route.profile].includes(event?.profile)))return
+  void q.refetch({cancelRefetch:false});if(v3)void children.refetch({cancelRefetch:false})
+ })},[poll,supported,key])
+ const now=Date.now(),live=supported?usableActivity(q,now):null,roster=supported&&v3?usableActivity(children,now):null
+ const evidence=React.useMemo(()=>live||roster?{live,roster}:null,[live,roster])
+ return {activity:v3?evidence:live,conflict:supported&&q.isError&&q.error instanceof OwnerActivityConflict}
 }
 // Absence is not completion: retain the known executing cohort across partial
 // lists, and require explicit idle for every member with the same source.
@@ -652,14 +750,14 @@ function observeIdle(previous,activity,allowed){
  return {executing:history?.since&&!allIdle?executing:cohort,since:allIdle?(history?.since??activity.observedAt/1000):null,activity}
 }
 const elapsedMinutes=(clock,since)=>Math.max(0,Math.floor((clock-since*1000)/60000))
-function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,...props}){
- const tr=useTranslator(),{activity,conflict}=useProfileInputWaiting(owner,rest),waiting=activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
+function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,projection,protocol,...props}){
+ const tr=useTranslator(),v3=protocol===3,{activity,conflict}=useProfileInputWaiting(protocol?owner:null,rest,true,v3),waiting=v3?projection.waiting:activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
  const previous=history.current?.key===attentionKey?history.current:null
- const continuedWait=waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
- const waitingSince=waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
+ const continuedWait=!v3&&waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
+ const waitingSince=v3?projection.waitingSince:waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
  useEffect(()=>()=>onActivity(ownerName,attentionKey,undefined,null),[ownerName,attentionKey,onActivity])
- useEffect(()=>{const next=observeIdle(history.current?.key===attentionKey?history.current:null,activity,idleAllowed);history.current={...next,key:attentionKey,waitingSince};onActivity(ownerName,attentionKey,activity,next.since,conflict)},[ownerName,attentionKey,onActivity,activity,idleAllowed,conflict,waitingSince])
- const busy=activity&&(activity.working||activity.background.length>0)
+ useEffect(()=>{if(v3){onActivity(ownerName,attentionKey,activity,null,conflict);return}const next=observeIdle(history.current?.key===attentionKey?history.current:null,activity,idleAllowed);history.current={...next,key:attentionKey,waitingSince};onActivity(ownerName,attentionKey,activity,next.since,conflict)},[ownerName,attentionKey,onActivity,activity,idleAllowed,conflict,v3,v3?null:waitingSince])
+ const busy=v3?projection.working:activity&&(activity.working||activity.background.length>0)
  const allowed=props.developerMode&&!busy&&status!=='offline'&&status!=='working'
  const idle=allowed&&!waiting?props.idleMinutes:null
  const attentionSince=allowed&&!activity?.unmatchedBackground?(waiting?waitingSince:!conflict&&idle===null?unreadSince:null):null
@@ -699,7 +797,7 @@ const avatarContextCss=`
 [data-avatar-context] > button > i {flex:none;pointer-events:none}
 [data-avatar-context] > [role="alert"] {display:block}
 `
-function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
+function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol=1,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
  const tr=useTranslator()
  const {connection:activeConnection,profile:activeProfile,epoch:activation,generation}=useActivityScope()
  const baseCount=normalizeRecentSessionCount(settings.recentSessionCount)
@@ -720,9 +818,11 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
   quickOpens?.add(intentKey)
   rowLock.current=true;setBusy(true);setError('')
   try{
-   const watermark=completion.watermark(target,id,true)
-   await openOwned(target,id)
-   if(!menu||menuIsCurrent())await completion.ack(target,id,watermark,menu?menuIsCurrent:undefined)
+  if(completion.version!==3){
+    const watermark=completion.watermark(target,id,true)
+    await openOwned(target,id)
+    if(!menu||menuIsCurrent())await completion.ack(target,id,watermark,menu?menuIsCurrent:undefined)
+   }else await openOwned(target,id)
    if(!menu||menuIsCurrent())onOpened()
   }
   catch(e){if(!menu||menuIsCurrent())setError({message:()=>tr('session.openFailure',errorMessage(e,tr)||tr('errors.unknown'))})}
@@ -741,7 +841,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
   return q.refetch({cancelRefetch:false})
  }
  const rows=recentRows(q.data,settings)
- const activity=useRowActivity(menu?null:owner,menu?null:rows)
+ const legacyActivity=useRowActivity(menu||protocol!==1?null:owner,rows),activity=projection?.states??legacyActivity
  const projectIntent=useRef(0)
  const projects=useQuery({queryKey:['sessioncrew','projects',...key,projectGeneration],queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner&&!menu,retry:false})
  const routeStatus=phase==='loading'?tr('session.findingRoute'):localizeError(phase)||tr('common.connectionNotReady')
@@ -809,7 +909,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const projectLabel=id=>projects.isError?tr('project.loadFailed'):projects.isPending?tr('project.loading'):(typeof projects.data?.labels?.[id]==='object'?tr(projects.data.labels[id].fallback):projects.data?.labels?.[id])||tr('project.uncategorized')
  const content=!owner?placeholder([jsx('span',{children:routeStatus},'message'),phase!=='loading'?jsx('button',{onClick:retryRoutes,children:tr('common.retry')},'retry'):null]):q.isPending?placeholder(listStatus,q.fetchStatus!=='idle'):!listReady?placeholder([jsx('span',{role:'alert',children:listStatus},'message'),retryList()]):jsxs(React.Fragment,{children:[
   jsx('style',{children:rowArcCss}),
-  jsx(RecentScroll,{style:recentList,revision:Math.min(count,rows.length),onBottomChange:setAtBottom,children:rows.length?rows.slice(0,count).map(row=>jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',gap:10,textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):activity[row.id]!=='background'&&completion.watermark(owner,row.id).length?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':tr('completion.unread'),title:tr('completion.unread'),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{...ellipsis,display:'block',fontSize:12,color:'var(--ui-text-primary)'},title:row.title||tr('session.untitled'),children:row.title||tr('session.untitled')}),jsx('span',{style:{...ellipsis,display:'block',fontSize:11,marginTop:0},title:projectLabel(row.id),children:'▧ '+projectLabel(row.id)})]}),jsx('span',{'aria-hidden':true,style:recentChevron,children:'›'})]},row.id)):tr('session.empty')},baseCount),
+  jsx(RecentScroll,{style:recentList,revision:Math.min(count,rows.length),onBottomChange:setAtBottom,children:rows.length?rows.slice(0,count).map(row=>jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',gap:10,textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):(projection||activity[row.id]!=='background')&&completion.watermark(owner,row.id).length?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':tr('completion.unread'),title:tr('completion.unread'),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{...ellipsis,display:'block',fontSize:12,color:'var(--ui-text-primary)'},title:row.title||tr('session.untitled'),children:row.title||tr('session.untitled')}),jsx('span',{style:{...ellipsis,display:'block',fontSize:11,marginTop:0},title:projectLabel(row.id),children:'▧ '+projectLabel(row.id)})]}),jsx('span',{'aria-hidden':true,style:recentChevron,children:'›'})]},row.id)):tr('session.empty')},baseCount),
   q.isError?jsxs('div',{role:'alert',children:[listStatus,retryList()]}):null,
   error?jsx('div',{role:'alert',children:localizeError(error)}):null,
   projects.isError?jsx('button',{onClick:()=>setProjectGeneration(n=>n+1),children:tr('project.retry')}):null
@@ -1376,6 +1476,52 @@ function partitionRailSnapshot(data){
  return {rows,invalidOwners}
 }
 const emptyRailSnapshot=partitionRailSnapshot([])
+const fleetSources=new Map()
+function acceptFleetSource(connection,source){
+ if(!wireId(source)||fleetSources.has(connection)&&fleetSources.get(connection)!==source)throw Error('unexpected fleet source')
+ fleetSources.set(connection,source)
+}
+function fleetInventoryKey(inventory,connection){
+ if(!Array.isArray(inventory))return null
+ const routes=inventory.filter(r=>r?.connectionId===connection)
+ if(!routes.length||new Set(routes.map(r=>r.profile)).size!==routes.length||routes.some(r=>!wireId(r.profile)||!wireId(r.targetProfile)||!['local','remote'].includes(r.mode)))return null
+ return JSON.stringify(routes.map(r=>JSON.stringify([r.profile,r.targetProfile,r.mode])).sort())
+}
+async function readFleet(rest,path,timeoutMs,connection,check,version3,previousLegacy,confirmV3=(data)=>data){
+ const inventory=()=>scopedInventory(connection).catch(()=>null)
+ const focus=()=>host.state.focusedSessionOwner?.get?.()
+ const proveFocus=routes=>{const owner=focus();return !owner||owner.connectionId===connection&&routes?.some(r=>r?.connectionId===connection&&r.profile===owner.profile)}
+ const validate=data=>{if(!check())throw new LocalizedError('errors.connectionChanged');return data}
+ const before=await inventory(),key=fleetInventoryKey(before,connection)
+ if(!check()||(!previousLegacy||fleetSources.has(connection))&&focus()?.connectionId&&focus().connectionId!==connection||fleetSources.has(connection)&&(!key||!proveFocus(before)))throw new LocalizedError('errors.connectionChanged')
+ const focusMatched=proveFocus(before)
+ const data=validate(await rest(path,{method:'GET',timeoutMs}))
+ if(version3(data)){
+  const after=validate(await inventory())
+  if(!key||!focusMatched||fleetInventoryKey(after,connection)!==key||!proveFocus(after))throw new LocalizedError('errors.connectionChanged')
+  return confirmV3(data,after.filter(r=>r?.connectionId===connection).map(({connectionId,profile,targetProfile,mode})=>({connectionId,profile,targetProfile,mode})))
+ }
+ return data
+}
+const statusSources=['gateway','turns','prompts','children','background']
+function normalizeStatusEvidence(row,started){
+ const coverage=Object.fromEntries(statusSources.map(k=>[k,['ok','partial','unavailable'].includes(row.coverage?.[k])?row.coverage[k]:'unavailable']))
+ const facts=(key,scope,parse,maxTtl)=>{
+  if(!Array.isArray(row[key])||row[key].length>4096){coverage[scope]='unavailable';return []}
+  const result=[]
+  for(const item of row[key]){
+   const fact=parse(item)
+   if(!fact||(maxTtl&&!sequence(item.ttl_ms))){if(coverage[scope]==='ok')coverage[scope]='partial';continue}
+   result.push(maxTtl?{...fact,until:started+Math.min(maxTtl,item.ttl_ms)}:fact)
+  }
+  return result
+ }
+ return {evidence_version:3,profile:row.profile,source_id:row.source_id,server_epoch:row.server_epoch,dataset_id:row.dataset_id,started,online:row.online,state:row.state,coverage,
+  turns:facts('turns','turns',x=>wireId(x?.sid)&&wireId(x.group)&&['working','starting'].includes(x.phase)?{sid:x.sid,group:x.group,phase:x.phase}:null,120000),
+  hands:facts('hands','prompts',x=>wireId(x?.sid)?{sid:x.sid}:null,300000),
+  children:facts('children','children',x=>wireId(x?.parent_sid)&&wireId(x.child_sid)&&wireId(x.subagent_hash)&&['working','running','starting','queued','recent'].includes(x.phase)?{sid:x.child_sid,parent:x.parent_sid,phase:x.phase}:null,300000),
+  background:facts('background_parents','background',x=>wireId(x)?x:null,0)}
+}
 function snapshotReason(q,now,enabled){
  if(q.isError)return 'requestError'
  if(q.data===undefined)return enabled?'pending':'unavailable'
@@ -1390,12 +1536,20 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
  const statusHistory=history.current
  const [clock,tick]=useState(()=>Date.now())
  const enabled=!!profile&&typeof rest==='function'
- const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation],enabled,retry:false,staleTime:STATUS_TTL,refetchInterval:5000,refetchOnWindowFocus:true,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation,3],enabled,retry:false,staleTime:STATUS_TTL,refetchInterval:5000,refetchOnWindowFocus:true,queryFn:async({signal}={})=>{
  try{
-  const sampledAt=Date.now()
-  const data=await rest('/status',{method:'GET',timeoutMs:10000})
-  if(signal?.aborted||history.current!==statusHistory||!sameScope())throw new LocalizedError('errors.connectionChanged')
-  if(!Array.isArray(data))throw new LocalizedError('errors.statusFormat')
+  const sampledAt=Date.now(),isV3=data=>Array.isArray(data)&&data.some(row=>row?.evidence_version===3)
+  const data=await readFleet(rest,'/status',10000,connection,()=>!signal?.aborted&&history.current===statusHistory&&sameScope(),isV3,statusHistory.protocol===1)
+  if(!Array.isArray(data)||data.length>1000)throw new LocalizedError('errors.statusFormat')
+  if(isV3(data)){
+   statusHistory.protocol=3
+   const source=data[0]?.source_id,server=data[0]?.server_epoch
+   if(!wireId(source)||!wireId(server)||data.some(r=>r?.evidence_version!==3||r.source_id!==source||r.server_epoch!==server))throw new LocalizedError('errors.statusFormat')
+   acceptFleetSource(connection,source)
+   statusHistory.starts.clear();statusHistory.statusRefresh++
+   return data.map(row=>wireId(row.profile)&&typeof row.online==='boolean'&&wireId(row.state)&&sequence(row.as_of_ms)&&(row.dataset_id===null||wireId(row.dataset_id))?normalizeStatusEvidence(row,sampledAt):{profile:row.profile,evidence_version:3})
+  }
+  statusHistory.protocol=data.length?1:statusHistory.protocol??(fleetSources.has(connection)?3:undefined)
   const {rows}=partitionRailSnapshot(data),samples=new Map()
   const starts=history.current.starts,now=Date.now();if(history.current.lastAt&&now-history.current.lastAt>STATUS_TTL)starts.clear();history.current.lastAt=now
   for(const row of rows.values()){
@@ -1432,12 +1586,81 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
  if(reason)starts.clear()
  const rows=new Map()
  for(const [name,row] of snapshot.rows){
+  if(row.evidence_version===3){if(now>=row.started&&now-row.started<STATUS_TTL)rows.set(name,row);continue}
   const status=railStatus(row),since=backendIdleStart(row),start=starts.get(name)
   if(status==='idle'&&validIdleStart(since,now))rows.set(name,{...row,presentationIdleSince:since})
   else if(status==='online_unobserved'&&sharedIdleHistory(row)&&start)rows.set(name,{...row,presentationIdleSince:start.since,idleSampledAt:start.sampledAt,historicalIdle:true})
   else rows.set(name,row)
  }
- return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
+ const confirmedV3=Array.isArray(q.data)&&q.data.some(r=>r?.evidence_version===3)
+ const protocol=confirmedV3?3:statusHistory.protocol??(Array.isArray(q.data)&&q.data.length?1:reason==='pending'?0:null)
+ return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
+}
+// Owner-scoped evidence in, one projection out. Covered A rows override overlapping
+// journal facts: v3 has remaining TTL, not an event age that can prove a later open.
+function projectEvidence(sample,row,previous,now,unread){
+ const states=Object.create(null),live=freshActivity(sample?.live,now),roster=freshActivity(sample?.roster,now),rpc=new Map((live?.sessions||[]).map(r=>[r.id,r]))
+ const turns=row?.turns||[],group=new Map(),ambiguous=new Set(),parentByChild=new Map(),phaseByChild=new Map(),rosterParents=new Map(roster?.parents),childrenByParent=new Map()
+ let partial=false
+ for(const t of turns){if(t.until<=now){partial=true;continue}if(group.has(t.sid)&&group.get(t.sid)!==t.group)ambiguous.add(t.sid);else group.set(t.sid,t.group)}
+ for(const c of row?.children||[]){
+  if(c.until<=now){partial=true;continue}
+  if(parentByChild.has(c.sid)&&parentByChild.get(c.sid)!==c.parent){parentByChild.set(c.sid,null);partial=true}else parentByChild.set(c.sid,c.parent)
+  if(!phaseByChild.has(c.sid)||['working','running'].includes(c.phase))phaseByChild.set(c.sid,c.phase)
+ }
+ const isChild=sid=>parentByChild.has(sid)
+ const groupOf=sid=>group.get(sid)??sid
+ for(const [sid,parent] of parentByChild){
+  let root=parent,depth=0;const visited=new Set([sid])
+  while(root&&isChild(root)&&!visited.has(root)&&depth<16){visited.add(root);root=parentByChild.get(root);depth++}
+  if(!root||visited.has(root)||isChild(root)){partial=true;continue}
+  if(!childrenByParent.has(root))childrenByParent.set(root,new Set())
+  childrenByParent.get(root).add(sid)
+ }
+ const children=[]
+ for(const root of new Set([...childrenByParent.keys(),...rosterParents.keys()])){
+  if(isChild(root)){partial=true;continue}
+  const hooked=[...(childrenByParent.get(root)||[])].map(id=>{const phase=phaseByChild.get(id);return {id,kind:['queued','starting'].includes(phase)?'queued':'recent',leased:['running','working'].includes(phase)}})
+  const resident=rosterParents.get(root)
+  if(resident&&hooked.length)partial=true // No shared identity in the roster; do not add both sets.
+  for(const child of resident??hooked)children.push({...child,id:JSON.stringify([root,child.id])})
+ }
+ const childCount=children.length
+ const covered=new Map(),blocked=new Set(),working=new Set(),starting=new Set(),idle=new Set(),hands=new Set()
+ for(const r of rpc.values()){
+  if(isChild(r.id)||ambiguous.has(r.id))continue
+  if(live.canonical)covered.set(groupOf(r.id),r.status)
+ }
+ for(const h of row?.hands||[]){
+  const g=groupOf(h.sid)
+  if(isChild(h.sid)||covered.has(g))continue
+  if(h.until<=now){partial=true;continue}
+  if(!ambiguous.has(h.sid)){hands.add(h.sid);blocked.add(g);states[h.sid]='waiting'}
+ }
+ for(const r of rpc.values()){
+  if(isChild(r.id)||ambiguous.has(r.id))continue
+  const g=groupOf(r.id)
+  if(r.status==='waiting'){hands.add(r.id);blocked.add(g);states[r.id]='waiting'}
+  else if(r.status==='idle')idle.add(JSON.stringify([r.id,r.source]))
+ }
+ const mark=(sid,phase)=>{
+  const g=groupOf(sid)
+  if(!phase||isChild(sid)||ambiguous.has(sid)||blocked.has(g))return
+  if(phase==='working'||phase==='starting'){(phase==='working'?working:starting).add(g);if(states[sid]!=='working')states[sid]=phase}
+ }
+ for(const r of rpc.values())mark(r.id,r.status)
+ for(const t of turns)if(t.until>now&&!covered.has(t.group))mark(t.sid,t.phase)
+ const background=[...new Set(row?.background||[])].filter(sid=>!isChild(sid)&&!ambiguous.has(sid))
+ for(const sid of background)if(!states[sid])states[sid]='background'
+ const availUntil=Math.min((row?.started??0)+STATUS_TTL,(live?.started??0)+ACTIVITY_TTL,(roster?.started??0)+ACTIVITY_TTL)
+ const waiting=hands.size>0,active=working.size>0||starting.size>0
+ const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&idle.size>0&&live?.canonical&&live.complete&&roster?.complete&&statusSources.every(k=>row?.coverage[k]==='ok')
+ const dataset=row&&JSON.stringify([row.source_id,row.server_epoch,row.dataset_id])
+ const idleSince=scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&[...idle].some(x=>previous.idle.has(x))?previous.idleSince:now/1000):null
+ const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
+ const observedOnline=rpc.size>0||row?.coverage.gateway==='ok'&&row.online===true
+ const status=active?'working':waiting||background.length?'waiting':scopedIdle?'idle':observedOnline?'online_unobserved':!childCount&&row?.coverage.gateway==='ok'&&row.online===false?'offline':'unknown'
+ return {status,states,waiting,waitingSince,waitKey,unread,working:active,runningCount:working.size,children,childCount,idleSince,idleUntil:availUntil,idle,dataset}
 }
 function officeStatus(row){if(!row)return 'unknown';if(!row.online)return 'offline';if(row.state==='running')return row.busy===true?'working':row.busy===false?'idle':'unknown';return ['working','waiting','idle','online_unobserved','unknown'].includes(row.state)?row.state:'unknown'}
 const statusOrder={working:0,waiting:1,idle:2,online_unobserved:3,unknown:4,offline:5}
@@ -1482,6 +1705,167 @@ function GuardedPopover({active,compact,onOpenChange,isLaunching,children}){
 }
 // Never consume host message.complete: server catch-up can send unmarked history.
 // Advance only with continuous root snapshot coverage.
+const SNAPSHOT_LEDGER_V3='completion-snapshot-v3'
+const completionKinds=['normal','bot_chat','hidden','excluded']
+const completionEvent=r=>wireId(r?.turn_hash)&&wireId(r.session_id)&&wireId(r.group)&&wireId(r.session_source)&&completionKinds.includes(r.session_kind)&&r.outcome==='completed'
+function validateCompletionV3(data){
+ if(!wireId(data.source_id)||!wireId(data.server_epoch)||!Array.isArray(data.profiles)||data.profiles.length>1000)throw new LocalizedError('errors.completionSnapshotFormat')
+ const names=new Set()
+ const profiles=data.profiles.map(p=>{
+  if(!wireId(p?.profile)||names.has(p.profile))throw new LocalizedError('errors.completionSourceFormat')
+  names.add(p.profile)
+  const unavailable={profile:p.profile,status:'unavailable'}
+  if(p.status==='unavailable')return unavailable
+  if(!['ok','partial','gap'].includes(p.status)||!wireId(p.dataset_id)||!sequence(p.gap_epoch)||!sequence(p.pruned_through)||!sequence(p.high_water)||p.pruned_through>p.high_water||!Array.isArray(p.rows)||p.rows.length>2000||p.rows.length!==p.high_water-p.pruned_through)return unavailable
+  const events=[],hashes=new Set()
+  for(const [i,r] of p.rows.entries()){
+   if(r?.seq!==p.pruned_through+i+1)return unavailable
+   if(r.excluded===true&&Object.keys(r).length===2)continue
+   if(!completionEvent(r)||r.excluded!==undefined||hashes.has(r.turn_hash))return unavailable
+   hashes.add(r.turn_hash)
+   if(!['hidden','excluded'].includes(r.session_kind)&&!['oneshot','bot_room'].includes(r.session_source))events.push({seq:r.seq,hash:r.turn_hash,sid:r.session_id,group:r.group,source:r.session_source,kind:r.session_kind})
+  }
+  return {profile:p.profile,status:p.status,dataset:p.dataset_id,gap:p.gap_epoch,pruned:p.pruned_through,high:p.high_water,events}
+ })
+ return {version:3,source_id:data.source_id,server_epoch:data.server_epoch,profiles}
+}
+const completionOwnerKey=(connection,source,profile)=>JSON.stringify([connection,source,profile])
+const completionKey=(entry,event)=>JSON.stringify([entry.dataset,event.seq,event.hash])
+class CompletionCapacityError extends Error{}
+function checkV3Ledger(value){
+ if(value?.version!==3||!Array.isArray(value.owners))throw Error('invalid v3 completion ledger')
+ if(value.owners.length>1000)throw new CompletionCapacityError()
+ const owners=new Set();let count=0
+ for(const p of value.owners){
+  const key=completionOwnerKey(p?.connection,p?.source,p?.profile)
+  if(!wireId(p?.connection)||!wireId(p.source)||!wireId(p.profile)||!wireId(p.dataset)||!sequence(p.gap)||!sequence(p.cursor)||!(p.gapFloor===null||sequence(p.gapFloor)&&p.gapFloor<=p.cursor)||!Array.isArray(p.unread)||owners.has(key))throw Error('invalid v3 completion owner')
+  owners.add(key);count+=p.unread.length
+  let seq=0
+  for(const e of p.unread){
+   if(!sequence(e?.seq)||e.seq<=seq||e.seq>p.cursor||!wireId(e.hash)||!wireId(e.sid)||!wireId(e.group)||!wireId(e.source)||!['normal','bot_chat'].includes(e.kind))throw Error('invalid v3 completion event')
+   seq=e.seq
+  }
+ }
+ if(count>5000||JSON.stringify(value).length>500000)throw new CompletionCapacityError()
+ return value
+}
+async function writeV3Ledger(storage,state,value,check){
+ checkV3Ledger(value)
+ const serialized=JSON.stringify(value)
+ if(!check())return false
+ if(serialized!==state.serialized){
+  state.writeAttempt=value
+  await storage.set(SNAPSHOT_LEDGER_V3,value)
+  if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER_V3))!==serialized)throw Error('v3 completion write not verified')
+ }
+ // Retain the verified storage value as the next operation's base even if a
+ // newer RPC superseded presentation during read-back.
+ state.writeAttempt=null;state.serialized=serialized;state.durable=value
+ if(!check())return false
+ state.ledger=value
+ return true
+}
+function useCompletionV3(storage,connection,scope,sameScope,q,queryClient,queryKey,focus,showCron,showBotChat,hiddenMessagingSources){
+ const t=useTranslator(),[,render]=useState(0),ref=useRef(null)
+ if(ref.current?.scope!==scope)ref.current={scope,ledger:null,source:null,epoch:null,failed:false,partial:false,gap:false,observed:new Map(),cleared:new Map()}
+ const state=ref.current,data=q.data?.version===3?q.data:null,latest=useRef(null)
+ latest.current=data
+ const current=()=>ref.current===state&&sameScope()
+ const alive=()=>current()&&latest.current!==null&&(!queryClient?.getQueryData||queryClient.getQueryData(queryKey)?.version===3)
+ const responseCurrent=()=>alive()&&latest.current===data&&(!queryClient?.getQueryData||queryClient.getQueryData(queryKey)===data)
+ const routeTarget=(owner,routes)=>{
+  if(owner?.connectionId!==connection)return null
+  try{const r=routeFor(owner.profile,connection,routes);return canonicalActivityRoute({route:r,connectionId:connection},routes)?r.targetProfile:null}catch{return null}
+ }
+ const focused=(profile,event,routes)=>{const id=focus.id?.get?.();return (event.sid===id||event.group===id)&&routeTarget(focus.owner?.get?.(),routes)===profile}
+ const reportError=error=>{if(current()){state.failed=!(error instanceof CompletionCapacityError);state.full=error instanceof CompletionCapacityError;render(n=>n+1)}}
+ useEffect(()=>{
+  if(!data||q.isError||q.isFetching)return
+  let live=true
+  void queueSnapshotStorage(async()=>{
+   const check=()=>live&&responseCurrent()
+   if(!check())return
+   if(!state.durable||state.writeAttempt){
+    if(!storage?.get||!storage?.set)throw Error('storage unavailable')
+    const saved=await storage.get(SNAPSHOT_LEDGER_V3),ledger=saved===undefined?{version:3,owners:[]}:checkV3Ledger(saved)
+    if(!check())return
+    state.durable=ledger;state.serialized=saved===undefined?null:JSON.stringify(saved);state.writeAttempt=null
+   }
+   const owners=new Map(state.durable.owners.map(p=>[completionOwnerKey(p.connection,p.source,p.profile),p]))
+   const observed=new Map(state.observed),cleared=new Map(state.cleared)
+   let partial=false,gap=state.gap
+   for(const p of data.profiles){
+    if(p.status==='unavailable'){partial=true;continue}
+    if(p.status==='partial')partial=true
+    const key=completionOwnerKey(connection,data.source_id,p.profile),prior=owners.get(key)
+    if(prior?.dataset===p.dataset&&p.gap<prior.gap){gap=true;continue}
+    const sameIdentity=prior?.dataset===p.dataset&&prior?.gap===p.gap
+    if(sameIdentity&&p.pruned<=prior.cursor&&p.high<prior.cursor&&(p.status==='partial'||p.status==='gap'&&prior.gapFloor===p.pruned)){partial=true;continue}
+    const bySeq=new Map(p.events.map(event=>[event.seq,event]))
+    const mismatch=sameIdentity&&prior.unread.some(e=>e.seq>p.pruned&&e.seq<=p.high&&bySeq.get(e.seq)?.hash!==e.hash)
+    const sameGap=p.status!=='gap'||prior?.gapFloor===p.pruned&&prior.cursor>p.pruned
+    const continuous=sameIdentity&&!mismatch&&sameGap&&prior.cursor>=p.pruned&&prior.cursor<=p.high
+    if(!continuous&&(prior||p.status==='gap')){gap=true;cleared.delete(key)}
+    const entry={connection,source:data.source_id,profile:p.profile,dataset:p.dataset,gap:p.gap,gapFloor:p.status==='gap'?p.pruned:null,cursor:sameIdentity?Math.max(prior.cursor,p.high):p.high,unread:continuous?prior.unread.slice():[]}
+    if(continuous)for(const e of p.events)if(e.seq>prior.cursor&&!focused(p.profile,e,data.routes)){
+     entry.unread.push(e);observed.set(completionKey(entry,e),q.dataUpdatedAt/1000)
+    }
+    owners.set(key,entry)
+   }
+   if(!await writeV3Ledger(storage,state,{version:3,owners:[...owners.values()]},check))return
+   state.source=data.source_id;state.epoch=data.server_epoch;state.routes=data.routes;state.failed=false;state.full=false;state.partial=partial;state.gap=gap;state.cleared=cleared
+   state.observed=new Map([...owners.values()].filter(p=>p.connection===connection&&p.source===state.source).flatMap(p=>p.unread.map(e=>{const key=completionKey(p,e);return [key,observed.get(key)]})))
+   render(n=>n+1)
+  }).catch(reportError)
+  return()=>{live=false}
+ },[data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage])
+ const usable=()=>current()&&!!data&&!!state.source&&data.source_id===state.source
+ const entryFor=profile=>{
+  if(!usable())return null
+  const known=state.ledger?.owners.find(p=>p.connection===connection&&p.source===state.source&&p.profile===profile),sample=data.profiles.find(p=>p.profile===profile)
+  if(!known||sample&&sample.status!=='unavailable'&&(sample.dataset!==known.dataset||sample.gap!==known.gap||sample.pruned>known.cursor||sample.status==='ok'&&sample.high<known.cursor||sample.status==='gap'&&sample.pruned!==known.gapFloor))return null
+  return known
+ }
+ const visible=e=>(showBotChat||e.kind!=='bot_chat')&&(showCron||e.source!=='cron')&&sourceVisible(e.source,hiddenMessagingSources)
+ const relevant=(entry,id)=>entry?.unread.filter(e=>!id||e.sid===id||e.group===id)??[]
+ const ack=async(profile,keys,stillSelected,checkRoutes)=>{
+  const captured=entryFor(profile),source=state.source,epoch=state.epoch
+  if(!captured||!keys.size||!stillSelected())return
+  await queueSnapshotStorage(async()=>{
+   if(!alive()||!stillSelected())return
+   const inventory=await scopedInventory(connection).catch(()=>null)
+   if(!inventory||!checkRoutes(inventory))return
+   const entry=state.durable?.owners.find(p=>p.connection===connection&&p.source===source&&p.profile===profile)
+   const snapshot=()=>queryClient?.getQueryData?.(queryKey)??latest.current
+   const sameDataset=()=>{const p=snapshot()?.profiles.find(r=>r.profile===profile);return !p||p.status==='unavailable'||p.dataset===captured.dataset&&p.gap===captured.gap&&(p.status!=='gap'||p.pruned===captured.gapFloor)&&p.high>=captured.cursor&&p.pruned<=captured.cursor}
+   const check=()=>alive()&&state.source===source&&snapshot()?.server_epoch===epoch&&sameDataset()&&entry?.dataset===captured.dataset&&entry?.gap===captured.gap&&stillSelected()
+   if(state.writeAttempt||!check())return
+   const unread=entry.unread.filter(e=>!keys.has(completionKey(entry,e)))
+   if(unread.length===entry.unread.length)return
+   if(!await writeV3Ledger(storage,state,{version:3,owners:state.durable.owners.map(p=>p===entry?{...entry,unread}:p)},check))return
+   if(entry.unread.some(visible)&&!unread.some(visible))state.cleared.set(completionOwnerKey(connection,source,profile),Date.now()/1000)
+   state.failed=false;render(n=>n+1)
+  }).catch(reportError)
+ }
+ const target=routeTarget(focus.currentOwner,state.routes),entry=entryFor(target)
+ useEffect(()=>{
+  if(!focus.currentId||!entry||state.failed)return
+  const keys=new Set(relevant(entry,focus.currentId).map(e=>completionKey(entry,e)))
+  void ack(target,keys,()=>focus.currentId===focus.id?.get?.()&&routeTarget(focus.owner?.get?.(),state.routes)===target,inventory=>routeTarget(focus.owner?.get?.(),inventory)===target)
+ },[target,focus.currentId,focus.currentOwner,entry,state,state.epoch])
+ const ownerTarget=(owner,inventory=state.routes)=>{
+  const target=routeTarget({connectionId:owner?.connectionId,profile:owner?.route?.profile??owner?.name},inventory)
+  return owner?.route&&owner.route.targetProfile!==target?null:target
+ }
+ return {activityFor:()=>null,childMetadataFor:()=>null,coverageReady:usable(),covers:profile=>!!entryFor(profile),
+  has:profile=>relevant(entryFor(profile)).some(visible),
+  watermark:(owner,id)=>relevant(entryFor(ownerTarget(owner)),id).filter(visible).map(e=>completionKey(entryFor(ownerTarget(owner)),e)),
+  ack:async()=>{}, // Opening a row is not acknowledgement; the two focus atoms are.
+  ackAll:(owner,stillSelected=()=>true)=>{const profile=ownerTarget(owner),entry=entryFor(profile);return ack(profile,new Set(relevant(entry).map(e=>completionKey(entry,e))),stillSelected,inventory=>ownerTarget(owner,inventory)===profile)},
+  unreadSince:profile=>Math.max(0,...relevant(entryFor(profile)).filter(visible).map(e=>state.observed.get(completionKey(entryFor(profile),e))||0))||null,
+  clearedAt:profile=>state.cleared.get(completionOwnerKey(connection,state.source,profile)),
+  error:state.failed?t('completion.saveFailed'):q.isError?t('completion.unavailable'):state.full?t('completion.partial'):state.gap?t('completion.rebuilt'):state.partial?t('completion.partial'):null}
+}
 const SNAPSHOT_LEDGER='completion-snapshot-v2'
 let snapshotStorageQueue=Promise.resolve()
 function queueSnapshotStorage(task){const job=snapshotStorageQueue.then(task);snapshotStorageQueue=job.catch(()=>{});return job}
@@ -1555,29 +1939,35 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
  const scope=JSON.stringify([connection,profile,activation,scopeGeneration,generation])
  if(!ref.current||ref.current.scope!==scope)ref.current={scope,ready:false,failed:false,baseline:null,known:null,gap:false,rows:[],observed:new Map(),cleared:new Map(),queue:Promise.resolve()}
  const state=ref.current,sameScope=()=>ref.current===state&&matchesGatewayScope(connection,profile,activation,scopeGeneration)
- const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration]
+ const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration,3]
  const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,refetchOnWindowFocus:false,refetchOnReconnect:false,refetchInterval:15000,queryFn:async({signal}={})=>{
-  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
-  const data=validateSnapshot(await rest('/completion-snapshot',{method:'GET',timeoutMs:30000}))
-  if(signal?.aborted||!sameScope())throw new LocalizedError('errors.connectionChanged')
-  return data
+  const data=await readFleet(rest,'/completion-snapshot',30000,connection,()=>!signal?.aborted&&sameScope(),data=>data?.version===3,state.protocol===2,(data,routes)=>{
+   const snapshot=validateCompletionV3(data)
+   acceptFleetSource(connection,snapshot.source_id)
+   return {...snapshot,routes}
+  })
+  state.protocol=data?.version
+  return data?.version===3?data:validateSnapshot(data)
  }})
  const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
- const observed=JSON.stringify((q.isError||q.fetchFailureCount?[]:q.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]))
+ const v3=useCompletionV3(storage,connection,JSON.stringify([connection,profile,activation,scopeGeneration]),()=>matchesGatewayScope(connection,profile,activation,scopeGeneration),q,queryClient,snapshotKey,{id:focusIdAtom,owner:focusOwnerAtom,currentId:focusedId,currentOwner:focusedOwner},showCron,showBotChat,hiddenMessagingSources)
+ const observedSources=data=>(data?.profiles||[]).flatMap(p=>data.version===3?p.events?.map(e=>e.source)??[]:p.status==='ok'?p.rows.map(r=>r.session_source):[])
+ const observed=JSON.stringify(q.isError||q.fetchFailureCount?[]:observedSources(q.data))
  useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
-  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?(snapshot.state.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
+  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?observedSources(snapshot.state.data):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
   update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
  },[preferences,observed,state,queryClient])
  useEffect(()=>{let live=true
+  if(q.data?.version!==2)return
   state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;restoreSnapshotLedger(state,saved);state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
   return()=>{live=false}
- },[storage,state])
+ },[storage,state,q.data?.version])
  useEffect(()=>{
-  if(q.isError){state.baseline=null;return}
-  if(!q.data||q.isFetching)return
+  if(q.isError||q.data?.version!==2){state.baseline=null;return}
+  if(q.isFetching)return
   const data=q.data,completionObservation={since:q.dataUpdatedAt/1000,generation:activityScope.generation}
   state.queue=queueSnapshotStorage(async()=>{
-   if(state.failed||!state.ready||!sameScope())return
+   if(state.protocol===3||state.failed||!state.ready||!sameScope())return
    const source=JSON.stringify([connection??null,data.source_id,data.server_epoch]),old=state.baseline
    if(old&&old.source!==source)state.gap=false
    let rows=state.rows.slice();const observed=new Map(state.observed)
@@ -1620,7 +2010,7 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
   }).catch(()=>{if(ref.current===state){state.failed=true;state.baseline=null;render(n=>n+1)}})
  },[q.data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage,connection])
  state.queryError=q.isError
- const usable=()=>ref.current===state&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&sameScope()
+ const usable=()=>ref.current===state&&state.protocol!==3&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&sameScope()
  const matches=(x,owner,id)=>sameSnapshotDataset(x.source,state.baseline?.source)&&x.database===state.baseline?.profiles.get(owner?.name)?.database_id&&x.connection===JSON.stringify(owner?.connectionId??null)&&x.owner===owner?.name&&x.session===id&&!x.read
  // Record only a durable acknowledgement of the last presentation-relevant
  // unread event. Background suppression and waiting hands never alter ledger
@@ -1673,9 +2063,10 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
   return since
  }
  const ackAll=async(owner,isCurrent=()=>true)=>{if(!usable()||!isCurrent())return;const selected=new Set(state.rows.filter(x=>covered(x,owner)).map(x=>x.key));if(!selected.size)return;state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}
+ if(q.data?.version===3)return {...v3,version:3,retry:()=>void q.refetch({cancelRefetch:false})}
  // Source classification comes from the scoped completion ledger, not the
  // bounded recent list. Unknown/conflicting evidence stays visible.
- return {activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):state.partial?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
+ return {version:q.data?.version,activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):state.partial?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
 }
 const activityLabel=(n,t=tr)=>t('activity.observed',n)
 // Activity inputs are tri-state: unknown does not invent a child or a count.
@@ -1791,7 +2182,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
  const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
-  if(activity&&(activity.working||activity.background.length||activity.waiting)){
+  if(activity&&!activity.live&&Array.isArray(activity.background)&&(activity.working||activity.background.length||activity.waiting)){
    fenceAt(idleFences,name,activity.observedAt)
    if(idleStarts.get(name)?.sampledAt<=activity.observedAt)idleStarts.delete(name)
    fenceAt(estimateFences,name,activity.observedAt)
@@ -1839,8 +2230,22 @@ function Rail({storage,rest,preferences,lastQuotes}){
   if(!matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation))throw new LocalizedError('errors.connectionChanged')
   return rows
  },enabled:!!profile,retry:false})
- const profiles=(q.data??[]).filter(p=>typeof p.name==='string').map((p,index)=>{
-  const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data]);const row=office.rows.get(p.name),base=railStatus(row)
+ const protocol=office.protocol??(completion.version===2?1:3),v3=protocol===3,collapse=office.confirmedV3||completion.version===3
+ const projectionHistory=useRef(new Map()),nextProjections=new Map()
+ React.useLayoutEffect(()=>{projectionHistory.current=nextProjections})
+ const profileRows=(q.data??[]).filter(p=>typeof p.name==='string'),representatives=new Map()
+ const targetFor=name=>{try{return routeFor(name,connectionId,routes.data).targetProfile}catch{return name}}
+ if(collapse)for(const p of profileRows){const target=targetFor(p.name);if(!representatives.has(target)||p.name===target)representatives.set(target,p.name)}
+ const profiles=profileRows.filter(p=>!collapse||representatives.get(targetFor(p.name))===p.name).map((p,index)=>{
+  const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data,protocol])
+  if(v3){
+   const target=targetFor(p.name),row=office.rows.get(target),sample=activityMap[attentionKey]?.activity,now=Date.now()
+   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target))
+   nextProjections.set(attentionKey,projection)
+   const statusReason=projection.status==='unknown'?office.reason??office.invalidOwners.get(target)??(row?'backendUnknown':'missing'):projection.status==='online_unobserved'?'onlineUnobserved':null
+   return {...p,index,target,attentionKey,...projection,projection,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
+  }
+  const row=office.rows.get(p.name),base=railStatus(row)
   const evidence=activityMap[attentionKey],activity=evidence?.activity,waiting=activity?.waiting===true,background=activity?.background||[],working=activity?.working===true
   const idleAllowed=base==='idle'||base==='online_unobserved'&&(row.status_observation==='fresh_shared_gateway_no_observed_owner_work'||recentWork(row))
   const proof=row?.oneshotProof,now=Date.now()
@@ -1891,7 +2296,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
  const completionError=completion.error||(completion.coverageReady&&profiles.some(p=>!completion.covers(p.name))?tr('completion.profilePartial'):null)
  const lastStatus=office.reason&&office.lastSuccessAt?tr('status.railReason.lastSuccess',new Date(office.lastSuccessAt).toLocaleString()):''
  return jsxs('div',{style:{height:'100%',minHeight:0,display:'flex',flexDirection:'column'},children:[jsxs('div',{'data-profile-rail':true,'aria-label':'SessionCrew',style:{...s.rail,gap:profileRailGap(settings.developerMode),height:'auto',flex:'1 1 auto',minHeight:0,width:'100%',position:'relative',alignItems:'flex-start',overflowX:'hidden',scrollbarWidth:'none'},children:[jsx('style',{children:'[data-profile-rail]::-webkit-scrollbar{display:none}'+avatarContextCss}),...profiles.map(p=>{
-  const name=displayName(p),activity=completion.activityFor(p.name),metadata=completion.childMetadataFor(p.name),metadataLabel=metadata?.presentation_count?tr('activity.childDisclaimer'):'',epoch=selectionEpoch.current,selectionKey=JSON.stringify([connectionId,profile,p.name]),active=selected?.key===selectionKey,compact=active&&selected.mode!=='panel',quick=compact&&selected.mode==='quick'
+  const name=displayName(p),activity=v3?null:completion.activityFor(p.name),metadata=v3?{children:p.children,presentation_count:p.childCount}:completion.childMetadataFor(p.name),metadataLabel=(v3?p.childCount:metadata?.presentation_count)?tr('activity.childDisclaimer'):'',epoch=selectionEpoch.current,selectionKey=JSON.stringify([connectionId,profile,p.name]),active=selected?.key===selectionKey,compact=active&&selected.mode!=='panel',quick=compact&&selected.mode==='quick'
   const statusDetail=p.statusReason&&(p.statusReason==='onlineUnobserved'?tr('status.onlineUnobserved'):tr('status.railReason.'+p.statusReason))
   const statusDetails=[statusDetail,p.statusReason===office.reason?lastStatus:''].filter(Boolean)
   const activityDetail=activity?activityLabel(activity.observed_active_count,tr):''
@@ -1919,12 +2324,12 @@ function Rail({storage,rest,preferences,lastQuotes}){
   }}
   const preserveFocus=e=>{const next=selectedRef.current;if(next&&(next.key!==selectionKey||selectionEpoch.current!==epoch))e.preventDefault()}
   return jsx(RailItem,{working:p.status==='working',selected:active,clock,identity:JSON.stringify([connectionId,p.name]),children:jsx(GuardedPopover,{active,compact,isLaunching,onOpenChange:open=>{if(statusDialog.current||!open&&(dialogActive.current||rowLayer.current?.target.owner.name===p.name))return;if(open)select(selectionKey);else if(isCurrent())select(null)},children:(avatarRef,contentRef,onCloseAutoFocus,parentContentRef)=>[
-   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
+   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
    compact?jsx(PopoverContent,{ref:contentRef,variant:'menu','aria-label':name,'data-avatar-context':true,onCloseAutoFocus:preserveFocus,side:'right',align:'center',style:{width:'max-content',minWidth:'9rem',maxWidth:'calc(100vw - 24px)'},children:jsx(Recent,{owner,phase,completion,settings,menu:{owner:{name:p.name,connectionId},quickOpens:quick?quickOpens.current:null,isCurrent:()=>!!parentContentRef.current&&recentIsCurrent(),getLiveOwner,getSettings:preferences.get},onOpened:()=>{if(recentIsCurrent())select(null)}},selected.mode)},'menu'):
    jsxs(PopoverContent,{ref:contentRef,onFocusOutside:e=>{if(isLaunching())e.preventDefault()},onInteractOutside:e=>{if(dialogActive.current||statusDialog.current||rowLayer.current)e.preventDefault()},onCloseAutoFocus:e=>{onCloseAutoFocus(e);preserveFocus(e)},side:'right',align:'center',collisionPadding:0,style:{...s.bubble,boxSizing:'border-box',position:'relative',padding:'min(16px, 5vh) 16px',maxHeight:projectOwner===selectionKey?primaryWithProjectsHeight:primaryViewportHeight},children:[
     jsxs('div',{style:{display:'flex',gap:11,alignItems:'flex-start',minWidth:0,flexShrink:0},children:[jsx(p.avatar?'img':'span',{'data-panel-avatar':true,style:{...s.avatar,boxSizing:'border-box',flex:'none',borderColor:statusColor[p.status]},...(p.avatar?{src:p.avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})}),jsxs('div',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{display:'block',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0,marginRight:14,fontSize:14,lineHeight:'20px'},children:name}),jsx(StatusQuote,{storage,ownerKey:'status:'+JSON.stringify([connectionId,p.name]),status:p.status,statusDialog,statusRefresh:office.statusRefresh,lastQuotes},JSON.stringify([epoch,activityScopeNow.generation,activation]))]})]}),
     jsx('button',{type:'button','aria-label':tr('common.closePanel'),onClick:()=>select(null),style:{...s.button,position:'absolute',top:5,right:5,width:22,height:22,display:'grid',placeItems:'center',border:0,fontSize:20,lineHeight:1,padding:0},children:'×'}),
-    active?jsx(Recent,{owner,phase,completion,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
+    active?jsx(Recent,{owner,phase,completion,projection:p.projection,protocol,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
     active?jsx(Launchers,{parentContentRef,owner,ownerName:name,isCurrent,getLiveOwner,isLaunching,beginLaunch,onDismiss:()=>{if(owner&&getLiveOwner(launchDestination(owner)))select(null)},createdProjects,unknownProjects,dialogActive,statusDialog,rowLayer,rowChanges,refreshRowChanges,projectOpen:projectOwner===selectionKey,setProjectOpen:open=>setProjectOwner(open?selectionKey:null),onOpened:()=>{if(isCurrent())select(null)},pending},'launch:'+JSON.stringify([connectionId,p.name,owner?.route])):null
    ]},'panel')]})},p.name)
  })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})

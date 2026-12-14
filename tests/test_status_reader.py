@@ -1,0 +1,290 @@
+"""Phase 2 API and hook projection against disposable Hermes-created stores."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import time
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import pytest
+from ruamel.yaml import YAML
+from hermes_fixture_store import FixtureStore
+
+ROOT = Path(__file__).resolve().parents[1]
+CANARY = 'PHASE2-PRIVATE-PAYLOAD-CANARY-993'
+
+
+def load(path, *, package=False):
+    name = 'fixture_sessioncrew_package' if package else 'fixture_sessioncrew_api'
+    options = {'submodule_search_locations': [str(ROOT)]} if package else {}
+    spec = importlib.util.spec_from_file_location(name, ROOT / path, **options)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    if package:
+        sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def fixture_store(home, *sessions):
+    home.mkdir(parents=True, exist_ok=True)
+    store = FixtureStore(home / 'state.db')
+    try:
+        for sid, source in sessions:
+            store.create_session(sid, source)
+    finally:
+        store.close()
+
+
+class Context:
+    def __init__(self, setting=None):
+        self.setting = setting
+        self.hooks = {}
+
+    def get_config(self, key, default):
+        assert key == 'observe_status' and default is False
+        return self.setting
+
+    def register_hook(self, hook, callback, *, hold_stream):
+        assert not hold_stream
+        self.hooks[hook] = callback
+
+    def __call__(self, key, **fields):
+        assert self.hooks[key](**fields, tool_args=CANARY, user_message=CANARY, goal=CANARY,
+                               params={'text': CANARY}, output=CANARY) is None
+
+    def turn(self, sid, turn):
+        self('pre_llm_call', session_id=sid, turn_id=turn)
+
+    def end(self, sid, turn, **flags):
+        success = dict(completed=True, failed=False, interrupted=False, turn_exit_reason='completed')
+        self('on_session_end', session_id=sid, turn_id=turn, **(success | flags))
+
+
+@pytest.fixture
+def fleet(tmp_path, monkeypatch):
+    root = tmp_path / 'hermes'
+    a, b = root / 'profiles' / 'alpha', root / 'profiles' / 'beta'
+    fixture_store(root, ('default-sid', 'cli'))
+    fixture_store(a, ('same', 'telegram'), ('sibling', 'cron'), ('child', 'subagent'), ('nested', 'subagent'),
+                  ('one', 'oneshot'), ('root', 'gui'), ('fork', 'gui'))
+    fixture_store(b, ('same', 'gui'))
+    # A session DB need not count as profile identity on every supported config.
+    for home in (a, b):
+        (home / 'profile.yaml').write_text(f'display_name: {home.name}\n', encoding='utf-8')
+    current = [a]
+    observer = load('__init__.py', package=True)
+    api = load('dashboard/plugin_api.py')
+    for module in (observer, api):
+        monkeypatch.setattr(module, 'get_hermes_home', lambda: current[0])
+        monkeypatch.setattr(module, 'get_default_hermes_root', lambda: root)
+    monkeypatch.setattr(observer, 'plugin_data_dir', lambda name: current[0] / 'plugin-data' / name)
+    monkeypatch.setattr(api._status, 'resolve_gateway_liveness',
+                        lambda **kw: SimpleNamespace(running=True, source='multiplexer', probe_error=False))
+    app = FastAPI()
+    app.include_router(api.router)
+    return SimpleNamespace(root=root, a=a, b=b, home=current, observer=observer, api=api, client=TestClient(app))
+
+
+def activated(fleet, value=True):
+    c = Context(value)
+    fleet.observer.register(c)
+    return c
+
+
+def rows(fleet):
+    reply = fleet.client.get('/status')
+    assert reply.status_code == 200
+    return {r['profile']: r for r in reply.json()}
+
+
+def completions(fleet):
+    reply = fleet.client.get('/completion-snapshot')
+    assert reply.status_code == 200
+    return reply.json()
+
+
+def test_activation_opt_in_rechecks_and_fences_profiles(fleet):
+    for value in (None, False, 'true', 1, {}):
+        assert not activated(fleet, value).hooks
+    path = fleet.a / 'plugin-data/sessioncrew/status-v1.sqlite3'
+    assert not path.exists()
+    a = activated(fleet)
+    manifest = YAML(typ='safe').load((ROOT / 'plugin.yaml').read_text())
+    assert set(a.hooks) == set(manifest['provides_hooks']) and len(a.hooks) == 8
+    assert manifest['config_schema']['observe_status']['default'] is False
+    assert path.is_file()
+    a.setting = False
+    a.turn('same', 'declined')
+    a.setting = True
+    fleet.home[0] = fleet.b
+    a.turn('same', 'wrong-home')
+    b = activated(fleet)
+    b.turn('same', 'b')
+    fleet.home[0] = fleet.root
+    default = activated(fleet)
+    default.turn('default-sid', 'd')
+    fleet.home[0] = fleet.a
+    assert not rows(fleet)['alpha']['turns']
+    assert rows(fleet)['beta']['turns'][0]['sid'] == 'same'
+    assert rows(fleet)['default']['turns'][0]['sid'] == 'default-sid'
+    alias = fleet.root / 'profiles' / 'alias'
+    alias.symlink_to(fleet.a, target_is_directory=True)
+    fleet.home[0] = alias
+    assert not activated(fleet).hooks
+    assert fleet.client.get('/status').status_code == 403
+    fleet.home[0] = fleet.root.parent
+    assert fleet.client.get('/completion-snapshot').status_code == 403
+    assert not activated(fleet).hooks
+
+
+def test_authorized_activation_uses_hermes_plugin_storage(fleet, monkeypatch):
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+    from plugins.plugin_storage import plugin_data_dir
+    monkeypatch.setattr(fleet.observer, 'plugin_data_dir', plugin_data_dir)
+    monkeypatch.setenv('HERMES_HOME', str(fleet.root))
+    token = set_hermes_home_override(fleet.a)
+    try:
+        c = activated(fleet)
+        c.turn('same', 'authorized-storage')
+        journal = fleet.a / 'plugin-data/sessioncrew/status-v1.sqlite3'
+        assert journal.stat().st_mode & 0o777 == 0o600
+        assert journal.parent.stat().st_mode & 0o777 == 0o700
+        assert not (fleet.root / 'plugin-data').exists()
+    finally:
+        reset_hermes_home_override(token)
+
+
+def test_get_contract_projection_and_payload_minimization(fleet, caplog):
+    ctx = activated(fleet)
+    ctx.turn('same', 'turn-id')
+    ctx.turn('sibling', 'cron-turn')
+    ctx('on_session_prompt', session_id='same', kind='sudo', prompt_id=CANARY)
+    ctx('subagent_start', parent_session_id='same', parent_turn_id='turn-id', child_session_id='child',
+        child_subagent_id=CANARY)
+    sample = rows(fleet)
+    row = sample['alpha']
+    assert row['evidence_version'] == 3 and row['state'] == 'working' and row['online'] is True
+    assert row['idle_since'] is None
+    assert set(row['coverage']) == {'turns', 'prompts', 'children', 'background', 'gateway'}
+    assert {r['sid'] for r in row['turns']} == {'same', 'sibling'}
+    assert all(set(r) == {'sid', 'group', 'phase', 'ttl_ms'} and 0 < r['ttl_ms'] <= 120000 for r in row['turns'])
+    assert len(row['hands']) == 1 and set(row['hands'][0]) == {'sid', 'ttl_ms'}
+    assert row['children'][0] == {'parent_sid': 'same', 'child_sid': 'child',
+        'subagent_hash': fleet.api._status.journal.subagent_hash(CANARY), 'phase': 'starting',
+        'ttl_ms': row['children'][0]['ttl_ms']}
+    assert sample['beta']['dataset_id'] is None and not sample['beta']['turns']
+    ctx.end('same', 'turn-id')
+    state = completions(fleet)
+    assert set(state) == {'version', 'source_id', 'server_epoch', 'profiles'} and state['version'] == 3
+    assert (state['source_id'], state['server_epoch']) == (row['source_id'], row['server_epoch'])
+    alpha = next(p for p in state['profiles'] if p['profile'] == 'alpha')
+    assert set(alpha) == {'profile', 'status', 'dataset_id', 'gap_epoch', 'pruned_through', 'high_water', 'rows'}
+    assert (alpha['status'], alpha['dataset_id'], alpha['high_water']) == ('ok', row['dataset_id'], 1)
+    event, = alpha['rows']
+    assert event == {'seq': 1, 'session_id': 'same', 'group': 'same', 'session_source': 'telegram',
+                     'session_kind': 'normal', 'outcome': 'completed', 'turn_hash': event['turn_hash']}
+    assert len(event['turn_hash']) == 64
+    spec = fleet.client.get('/openapi.json').json()['paths']
+    for path in ('/status', '/completion-snapshot'):
+        assert not {'requestBody', 'parameters'} & spec[path]['get'].keys()
+    assert CANARY not in json.dumps((sample, state)) + caplog.text
+    assert CANARY.encode() not in (fleet.a / 'plugin-data/sessioncrew/status-v1.sqlite3').read_bytes()
+
+
+def test_prompt_exact_ids_generations_and_canonical_precedence(fleet, monkeypatch):
+    start = time.time_ns()
+    now = [start]
+    monkeypatch.setattr(time, 'time_ns', lambda: now[0])
+    ctx = activated(fleet)
+    def advance(ms=1):
+        now[0] += ms * 1_000_000
+    def hand():
+        return [x['sid'] for x in rows(fleet)['alpha']['hands']]
+    def canonical(token, gen, closing=False):
+        ctx('on_session_prompt_settled' if closing else 'on_session_prompt', session_id='same', kind='clarify',
+            prompt_id=token, execution_generation=gen, reason='cancelled')
+        advance()
+    ctx('on_human_input_request', session_id='same', kind='clarify', request_id='human')
+    advance()
+    canonical('a', None)
+    canonical('b', 1)
+    canonical('a', 2)
+    canonical('a', None, True)
+    canonical('b', 1, True)
+    assert hand() == ['same']
+    canonical('a', 2, True)
+    assert hand() == []  # Older human duplicate must not reappear.
+    canonical('delayed-open', 3, True)
+    canonical('delayed-open', 3)
+    assert hand() == []
+    ctx.turn('same', 'new-turn')
+    advance()
+    ctx('on_human_input_request', session_id='same', kind='clarify', request_id='new')
+    assert hand() == ['same']
+    ctx('on_human_input_resolved', session_id='same', kind='clarify', request_id='new')
+    # A hint from the prior turn remains open in the journal but must not resurrect.
+    assert hand() == []
+    canonical('lost-close', 4)
+    advance(300001)
+    assert hand() == []
+    assert rows(fleet)['alpha']['coverage']['prompts'] == 'partial'
+
+
+def test_children_and_failed_or_unmatched_turns_do_not_complete(fleet):
+    ctx = activated(fleet)
+    ctx.turn('same', 'parent')
+    ctx('subagent_start', parent_session_id='same', parent_turn_id='parent', child_session_id='child', child_subagent_id='sa')
+    ctx.turn('child', 'child-turn')
+    ctx('subagent_start', parent_session_id='child', parent_turn_id='child-turn', child_session_id='nested', child_subagent_id='nested-sa')
+    children = {r['child_sid']: r for r in rows(fleet)['alpha']['children']}
+    assert children['child']['phase'] == 'working'
+    assert children['nested']['parent_sid'] == 'child' and children['nested']['phase'] == 'starting'
+    ctx('subagent_stop', parent_session_id='same', parent_turn_id='wrong-parent', child_session_id='child')
+    assert len(rows(fleet)['alpha']['children']) == 2
+    ctx('subagent_stop', parent_session_id='same', parent_turn_id='parent', child_session_id='child')
+    assert not rows(fleet)['alpha']['children']
+    ctx.end('child', 'child-turn')
+    for label, flags in [('failed', {'failed': True}), ('stopped', {'interrupted': True}),
+                         ('veto', {'turn_exit_reason': 'blocked_by_plugin_pre_llm_call'}),
+                         ('malformed', {'completed': 1})]:
+        ctx.turn('sibling', label)
+        ctx.end('sibling', label, **flags)
+    ctx.end('same', None)
+    ctx.end('same', 'no-start')
+    ctx.turn('same', 'no-start')
+    ctx.end('same', 'no-start')
+    ctx.turn('one', 'once')
+    ctx.end('one', 'once')
+    alpha = completions(fleet)['profiles'][1]
+    assert [item for item in alpha['rows'] if not item.get('excluded')] == []
+    assert alpha['rows'][-1] == {'seq': alpha['high_water'], 'excluded': True}
+
+
+def test_native_reader_lease_only_never_counts_then_renews_observation(fleet, monkeypatch):
+    from hermes_fixture_store import holder_namespace_token
+    store = FixtureStore(fleet.a / 'state.db')
+    holder = f'pid=123{holder_namespace_token()}:turn=fixture:platform=gui'
+    monkeypatch.setattr('psutil.pid_exists', lambda pid: pid == 123)
+    assert store.try_acquire_session_turn_lease('same', holder)
+    try:
+        with fleet.api._status.reader(fleet.a) as (reader, _):
+            assert reader.read_only
+            assert reader.sessions.list_row('same').source == 'telegram'
+            assert tuple(reader.lineage.lineage('same')) == ('same',)
+            assert 'same' in reader.coordination.list_active_turn_lease_ids()
+            assert not reader.coordination.list_inflight_delegations()
+            assert reader.coordination.get_delegation(delegation_id='absent') is None
+        ctx = activated(fleet)
+        assert not rows(fleet)['alpha']['turns']
+        assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'
+        ctx.turn('same', 'verified')
+        monkeypatch.setattr(fleet.api._status, '_STARTED_MS', time.time_ns() // 1_000_000 + 5_000)
+        assert rows(fleet)['alpha']['turns'] == [{'sid': 'same', 'group': 'same', 'phase': 'working', 'ttl_ms': 5000}]
+        store.release_session_turn_lease('same', holder)
+        assert not rows(fleet)['alpha']['turns']
+        assert rows(fleet)['alpha']['state'] == 'online_unobserved'
+    finally:
+        store.close()

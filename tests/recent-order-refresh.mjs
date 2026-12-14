@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 let response, calls=[]
 const host={state:{connectionId:{get:()=> 'c'},gatewayProfile:{get:()=> 'alpha'}},requestProfile:async(route,method,params)=>{calls.push([route,method,params]);return params.scope==='live'?{scope:'live',sessions:[]}:response}}
 let options=[]; const sdk={host,useQuery:o=>(options.push(o),{isPending:true}),useValue:()=>null,Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null}
-const React={useState:x=>[x,()=>{}],useRef:x=>({current:x}),useEffect:()=>{},useCallback:x=>x,useSyncExternalStore:()=>{},createContext:()=>({}),useContext:()=>{}}
+const React={useState:x=>[x,()=>{}],useRef:x=>({current:x}),useEffect:()=>{},useCallback:x=>x,useMemo:f=>f(),useSyncExternalStore:()=>{},createContext:()=>({}),useContext:()=>{}}
 const jsx={jsx:()=>null,jsxs:()=>null}
 const src=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
 const mod=new SourceTextModule(src+'\nexport {recentData,Recent};');await mod.link(async spec=>{const o=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(o),function(){for(const [k,v] of Object.entries(o))this.setExport(k,v)})});await mod.evaluate()

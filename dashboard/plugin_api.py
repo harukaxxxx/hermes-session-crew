@@ -1,38 +1,29 @@
-"""SessionCrew's optional profile-authorized metadata and folder API.
-
-No transcript, title, prompt, tool arguments, or raw result data is selected.
-This is a bounded *snapshot*, not an ordered completion-time event log.
-"""
+"""SessionCrew's profile-authorized status, completion and folder API."""
 from pathlib import Path
-import importlib.util
 import hashlib
-from functools import lru_cache
-from itertools import islice
-import re
-import sqlite3
-import uuid
-import time
-import math
-import json
+import importlib.util
 import os
-import sys
 import stat
+import re
+import sys
+import time
+import uuid
+from collections import defaultdict
+from itertools import islice
 try:
     import fcntl
 except ImportError:
     fcntl = None
-from collections import defaultdict
-from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
-from hermes_constants import get_default_hermes_root, get_hermes_home
+from hermes_constants import get_default_hermes_root, get_hermes_home, named_profile_is_live
 
-_evidence_spec = importlib.util.spec_from_file_location('sessioncrew_evidence', Path(__file__).with_name('waiting_status.py'))
-assert _evidence_spec is not None and _evidence_spec.loader is not None
-_evidence = importlib.util.module_from_spec(_evidence_spec)
-_evidence_spec.loader.exec_module(_evidence)
+_spec = importlib.util.spec_from_file_location('sessioncrew_status', Path(__file__).with_name('status.py'))
+assert _spec is not None and _spec.loader is not None
+_status = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_status)
 
 router = APIRouter()
 _PROFILE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
@@ -228,7 +219,7 @@ def _folder_operation(request):
                 raise HTTPException(status_code=403, detail='unsafe Hermes root')
             # Match the pre-existing endpoints' per-profile runtime boundary.
             home = get_hermes_home().resolve()
-            if home not in {path.resolve() for _, path in _profile_homes(root)}:
+            if home not in {path.resolve() for _, path in _folder_profile_homes(root)}:
                 raise HTTPException(status_code=403, detail='SessionCrew runtime outside profile inventory')
             root_id = _identity(f'{root.absolute()}:{info.st_dev}:{info.st_ino}')
             runtime_id = _identity(f'{SERVER_EPOCH}:{home}')
@@ -338,7 +329,8 @@ def _identity(value):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
 
 
-def _profile_homes(root: Path):
+def _folder_profile_homes(root):
+    """Preserve the established folder runtime scope, including new homes."""
     yield 'default', root
     profiles = root / 'profiles'
     try:
@@ -354,8 +346,8 @@ def _profile_homes(root: Path):
                 continue
 
 
-def _row_owner_homes(root: Path):
-    """Fail closed on every unsupported entry instead of skipping a possible profile."""
+def _profile_homes(root: Path):
+    root = root.resolve(strict=True)
     yield 'default', root
     profiles = root / 'profiles'
     if profiles.is_symlink():
@@ -365,18 +357,52 @@ def _row_owner_homes(root: Path):
     except FileNotFoundError:
         return
     for entry in entries:
-        # Finder metadata is not a profile; never exempt a directory or link.
+        if (entry.name != 'default' and _PROFILE.fullmatch(entry.name) and not entry.is_symlink()
+                and named_profile_is_live(entry)):
+            yield entry.name, entry
+
+
+def _inventory(root):
+    homes = list(islice(_profile_homes(root), MAX_PROFILES + 1))
+    if len(homes) > MAX_PROFILES:
+        raise HTTPException(status_code=503, detail='profile inventory exceeds limit')
+    root = homes[0][1]
+    info = root.stat()
+    return _identity(f'{root}:{info.st_dev}:{info.st_ino}'), homes
+
+
+def _authorized_inventory():
+    root = get_default_hermes_root()
+    source_id, homes = _inventory(root)
+    raw = get_hermes_home()
+    home = raw.resolve()
+    if home not in {path for _, path in homes} or (raw.is_symlink() and home != root.resolve()):
+        raise HTTPException(status_code=403, detail='SessionCrew runtime outside profile inventory')
+    return source_id, homes
+
+
+def _row_owner_homes(root: Path):
+    """Do not claim unique ownership when an inventory member could not be searched."""
+    root = root.resolve(strict=True)
+    yield 'default', root
+    profiles = root / 'profiles'
+    if profiles.is_symlink():
+        raise OSError('symlinked profile inventory')
+    try:
+        entries = sorted(profiles.iterdir(), key=lambda p: p.name)
+    except FileNotFoundError:
+        return
+    for entry in entries:
         if entry.name == '.DS_Store' and not entry.is_symlink() and entry.is_file():
             continue
         if (entry.name == 'default' or not _PROFILE.fullmatch(entry.name)
-                or entry.is_symlink() or not entry.is_dir()):
+                or entry.is_symlink() or not named_profile_is_live(entry)):
             raise OSError('unsupported profile inventory entry')
         yield entry.name, entry
 
 
 def _row_owner_details(root: Path, ids: list[str]):
-    """Only unique membership in the strict inventory proves ownership."""
-    if any(not sid or len(sid) > 256 for sid in ids):
+    if not all(map(_status.journal.good_id, ids)) or not ids:
         return {}, {}
     try:
         homes = list(islice(_row_owner_homes(root), MAX_PROFILES + 1))
@@ -384,22 +410,17 @@ def _row_owner_details(root: Path, ids: list[str]):
             return {}, {}
         found = defaultdict(list)
         for name, home in homes:
-            db = (home / 'state.db').resolve(strict=True)
-            if not db.is_relative_to(root.resolve()):
-                return {}, {}
-            conn = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=1)
-            try:
-                conn.execute('PRAGMA query_only=ON')
-                for sid in ids:
-                    row = conn.execute('SELECT source FROM sessions WHERE id=? LIMIT 1', (sid,)).fetchone()
+            with _status.reader(home) as (store, _):
+                for sid in set(ids):
+                    row = store.sessions.list_row(sid)
                     if row is not None:
-                        found[sid].append((name, row[0]))
-            finally:
-                conn.close()
+                        if row.session_id != sid:
+                            return {}, {}
+                        found[sid].append((name, row.source))
         unique = {sid: values[0] for sid, values in found.items() if len(values) == 1}
         return ({sid: value[0] for sid, value in unique.items()},
-                {sid: value[1] for sid, value in unique.items() if isinstance(value[1], str) and value[1]})
-    except (OSError, sqlite3.Error):
+                {sid: value[1] for sid, value in unique.items() if _status.journal.good_id(value[1])})
+    except Exception:
         return {}, {}
 
 
@@ -409,381 +430,42 @@ def row_owners(root: Path, ids: list[str]):
 
 @router.post('/row-owners')
 def row_owners_endpoint(request: RowOwnerRequest):
-    root = get_default_hermes_root()
     try:
-        if get_hermes_home().resolve() not in {path.resolve() for _, path in _profile_homes(root)}:
-            raise HTTPException(status_code=403, detail='SessionCrew runtime outside profile inventory')
-        owners, sources = _row_owner_details(root, request.ids)
+        _authorized_inventory()
+        owners, sources = _row_owner_details(get_default_hermes_root(), request.ids)
         return {'owners': owners, 'sources': sources}
     except OSError as exc:
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
 
 
-# Hermes' canonical per-profile Bot Chat is identified by this exact title (bots.roster_probe.BOT_CHAT_TITLE).
-BOT_CHAT_TITLE = 'Bot Chat'
-_KIND_DEPTH = 64
-_KIND_LOOKUPS = 4 * MAX_ROWS  # primary-key reads per profile snapshot; beyond this rows classify as None
-_KIND_COLUMNS = ('id', 'source', 'parent_session_id', 'end_reason', 'model_config', 'title', 'hidden')
+def _status_rows(source_id, homes):
+    now = time.time_ns() // 1_000_000
+    return [_status.status_row(name, home, source_id, SERVER_EPOCH, now) for name, home in homes]
 
 
-def _compression_parent(row, parent):
-    """Mirror Hermes' compression-continuation rule: the parent ended by compression and the
-    child is not an explicit branch/delegate/reset/tool fork of it."""
-    if parent is None or parent['end_reason'] != 'compression' or row['source'] == 'tool':
-        return False
-    cfg = row['model_config']
-    try:
-        cfg = json.loads(cfg) if isinstance(cfg, str) else cfg
-    except (ValueError, TypeError):
-        return True
-    return not (isinstance(cfg, dict) and row['parent_session_id'] in
-                (cfg.get('_branched_from'), cfg.get('_delegate_from'), cfg.get('_reset_from')))
-
-
-def _session_kinds(conn, session_ids):
-    """Read-only presentation class per session id: 'bot_chat' for the canonical Bot Chat
-    compression lineage (root titled exactly 'Bot Chat'), 'hidden' for any other lineage
-    containing a hidden row (group-chat plumbing), else None. Older schemas without the
-    columns, unresolved walks and exhausted budgets classify as None (unchanged behaviour)."""
-    try:
-        columns = {r[1] for r in conn.execute('PRAGMA table_info(sessions)')}
-    except sqlite3.Error:
-        return {}
-    if not set(_KIND_COLUMNS) <= columns:
-        return {}
-    select = 'SELECT ' + ','.join(_KIND_COLUMNS) + ' FROM sessions WHERE id=? LIMIT 1'
-    rows, kinds, budget = {}, {}, [_KIND_LOOKUPS]
-
-    def fetch(sid):
-        if sid not in rows:
-            if budget[0] <= 0:
-                raise LookupError('lineage lookup budget exhausted')
-            budget[0] -= 1
-            found = conn.execute(select, (sid,)).fetchone()
-            rows[sid] = None if found is None else dict(zip(_KIND_COLUMNS, found))
-        return rows[sid]
-
-    for sid in dict.fromkeys(session_ids):
-        if sid in kinds:
-            continue
-        chain = []
-        try:
-            current = fetch(sid)
-            while current is not None and len(chain) < _KIND_DEPTH:
-                chain.append(current)
-                parent_id = current['parent_session_id']
-                parent = fetch(parent_id) if parent_id and parent_id not in (r['id'] for r in chain) else None
-                if not _compression_parent(current, parent):
-                    break
-                current = parent
-            else:
-                if current is not None:
-                    chain = []  # depth exceeded: unknown
-        except LookupError:
-            chain = []
-        if not chain:
-            kinds[sid] = None
-            continue
-        if chain[-1]['title'] == BOT_CHAT_TITLE:
-            kinds[sid] = 'bot_chat'
-        elif any(r['hidden'] for r in chain):
-            kinds[sid] = 'hidden'
-        else:
-            kinds[sid] = None
-    return kinds
-
-
-def _read_profile(root: Path, name: str, home: Path, limit: int):
-    db = home / 'state.db'
-    try:
-        resolved = db.resolve(strict=True)
-        if not resolved.is_relative_to(root.resolve()):
-            raise OSError('database outside root')
-        stat = resolved.stat()
-        database_id = _identity(f'{resolved}:{stat.st_dev}:{stat.st_ino}')
-        conn = sqlite3.connect(resolved.as_uri() + '?mode=ro', uri=True, timeout=1)
-        try:
-            conn.execute('PRAGMA query_only=ON')
-            conn.execute('BEGIN')
-            # A subagent's completion is not the owning profile's turn.
-            where = " FROM session_admissions a JOIN sessions s ON s.id=a.target_session_id WHERE s.source != 'subagent'"
-            count, high = conn.execute('SELECT count(*), coalesce(max(a.seq),0)' + where).fetchone()
-            rows = conn.execute('SELECT a.seq,a.admission_id,a.target_session_id,a.status,a.outcome,a.generation,s.source' + where + ' ORDER BY a.seq DESC LIMIT ?', (limit,)).fetchall()
-            kinds = _session_kinds(conn, [row[2] for row in rows])
-        finally:
-            conn.close()
-        fields = ('seq', 'admission_id', 'session_id', 'status', 'outcome', 'generation', 'session_source')
-        return {'profile': name, 'status': 'ok', 'database_id': database_id, 'high_water': high, 'truncated': count > limit,
-                'rows': [{**dict(zip(fields, row)), 'session_kind': kinds.get(row[2])} for row in reversed(rows)]}
-    except (OSError, sqlite3.Error):
-        return {'profile': name, 'status': 'unavailable', 'high_water': None, 'truncated': None, 'rows': []}
-
-
-_ACTIVITY_LIMIT = 20000
-
-
-def _activity_rows(root, home):
-    try:
-        db = (home / 'state.db').resolve(strict=True)
-        if not db.is_relative_to(root.resolve()):
-            raise OSError('database outside root')
-        stat = db.stat()
-        identity = (stat.st_dev, stat.st_ino)
-        conn = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=1)
-        try:
-            conn.execute('PRAGMA query_only=ON')
-            conn.execute('BEGIN')
-            sessions = conn.execute('SELECT id,source,parent_session_id,end_reason,model_config FROM sessions LIMIT ?', (_ACTIVITY_LIMIT + 1,)).fetchall()
-            leases = conn.execute('SELECT conversation_id,holder,acquired_at,expires_at FROM session_turn_leases LIMIT ?', (_ACTIVITY_LIMIT + 1,)).fetchall()
-        finally:
-            conn.close()
-        if len(sessions) > _ACTIVITY_LIMIT or len(leases) > _ACTIVITY_LIMIT:
-            return None
-        return identity, {r[0]: r for r in sessions}, leases
-    except (OSError, sqlite3.Error):
-        return None
-
-
-def _oneshot_activity(root: Path, home: Path):
-    """A positive, owner-bound observation; absence says nothing about idle."""
-    try:
-        expected = root.resolve() / (Path('profiles') / home.name if home != root else Path()) / 'state.db'
-        db = (home / 'state.db').resolve(strict=True)
-        if db != expected or db.stat().st_nlink != 1:
-            return None
-        with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=0.2)) as conn:
-            rows = conn.execute("""SELECT l.holder, l.acquired_at, l.expires_at
-                FROM session_turn_leases l JOIN sessions s ON s.id=l.conversation_id
-                WHERE s.source='oneshot' AND s.ended_at IS NULL AND l.expires_at > ? LIMIT 65""",
-                (time.time(),)).fetchall()
-    except (OSError, sqlite3.Error):
-        return None
-    if len(rows) > 64:
-        return None
-    observed = time.time()
-    expires = max((end for holder, acquired, end in rows if _evidence.lease_reason(holder, acquired, end, observed) is None), default=0)
-    return {'observed_at': observed, 'expires_at': expires} if expires > time.time() else None
-
-
-def _lineage_root(session_id, sessions):
-    seen = set()
-    while True:
-        if session_id in seen or session_id not in sessions:
-            return None
-        seen.add(session_id)
-        _, source, parent, _, config = sessions[session_id]
-        if not parent or source == 'tool':
-            return session_id
-        try:
-            cfg = json.loads(config) if isinstance(config, str) else config
-        except (ValueError, TypeError):
-            return None
-        if isinstance(cfg, dict) and parent in (cfg.get('_branched_from'), cfg.get('_delegate_from'), cfg.get('_reset_from')):
-            return session_id
-        previous = sessions.get(parent)
-        if previous is None:
-            return None
-        if previous[3] != 'compression':
-            return session_id
-        session_id = parent
-
-
-def _collect_activity(root, homes):
-    now = time.time()
-    inventories = {name: _activity_rows(root, home) for name, home in homes}
-    identity_owners = defaultdict(list)
-    global_sessions = defaultdict(list)
-    for name, inventory in inventories.items():
-        if inventory:
-            identity_owners[inventory[0]].append(name)
-            for sid in inventory[1]:
-                global_sessions[sid].append(name)
-    results = {}
-    for name, inventory in inventories.items():
-        reasons = {'bounded_observation', 'host_identity_not_in_lease', 'persistence_disabled_turns_not_observed'}
-        results[name] = {'version': 1, 'coverage': 'observed' if inventory else 'unavailable',
-                         'observed_active_count': 0 if inventory else None,
-                         'observed_child_active': False if inventory else None,
-                         'observed_child_count': 0 if inventory else None,
-                         'observed_at': now, 'unknown_reasons': [], 'definition': 'native active-turn lease'}
-        if not inventory:
-            reasons.add('database_or_schema_unavailable')
-        elif len(identity_owners[inventory[0]]) != 1:
-            results[name].update(coverage='unavailable', observed_active_count=None, observed_child_active=None, observed_child_count=None)
-            reasons.add('database_owner_ambiguous')
-        results[name]['unknown_reasons'] = sorted(reasons)
-    roots = defaultdict(set)
-    children = defaultdict(set)
-    for name, inventory in inventories.items():
-        if not inventory or results[name]['coverage'] != 'observed':
-            continue
-        _, sessions, leases = inventory
-        for sid, holder, acquired, expires in leases:
-            reason = _evidence.lease_reason(holder, acquired, expires, now)
-            row = sessions.get(sid)
-            if reason:
-                results[name]['unknown_reasons'].append(reason)
-            elif not row:
-                results[name]['unknown_reasons'].append('session_row_missing')
-            elif row[1] == 'subagent':
-                parent = row[2]
-                owners = global_sessions.get(parent, []) if parent else []
-                if any(v is None for v in inventories.values()) or len(owners) != 1 or results[owners[0]]['coverage'] != 'observed':
-                    results[name]['unknown_reasons'].append('child_owner_unknown')
-                elif inventories[owners[0]][1][parent][1] == 'subagent':
-                    results[name]['unknown_reasons'].append('child_parent_not_foreground')
-                else:
-                    results[owners[0]]['observed_child_active'] = True
-                    children[owners[0]].add(sid)
-            else:
-                lineage = _lineage_root(sid, sessions)
-                if lineage is None:
-                    results[name]['unknown_reasons'].append('lineage_unknown')
-                else:
-                    roots[name].add(lineage)
-    for name, result in results.items():
-        if result['coverage'] == 'observed':
-            result['observed_active_count'] = len(roots[name])
-            result['observed_child_count'] = len(children[name])
-            if any(v is None for v in inventories.values()):
-                result['unknown_reasons'].append('other_profile_inventory_unavailable')
-        result['unknown_reasons'] = sorted(set(result['unknown_reasons']))
-    return results, children
-
-
-def _collect_child_metadata(root, homes, leased):
-    """Bounded native identity observations; recency is not execution evidence."""
-    now = time.time()
-    inventories = {}
-    identities = defaultdict(list)
-    for name, home in homes:
-        try:
-            db = (home / 'state.db').resolve(strict=True)
-            if not db.is_relative_to(root.resolve()):
-                raise OSError('database outside root')
-            stat = db.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            con = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=1)
-            try:
-                con.execute('PRAGMA query_only=ON')
-                con.execute('BEGIN')
-                parents = con.execute('SELECT id,source FROM sessions LIMIT ?', (_ACTIVITY_LIMIT + 1,)).fetchall()
-                if len(parents) > _ACTIVITY_LIMIT:
-                    raise ValueError('session inventory exceeds limit')
-                worker = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_executions'").fetchone()
-                worker_sql = "(SELECT CASE WHEN count(*)=1 THEN max(w.status) END FROM worker_executions w WHERE w.session_id=s.id AND w.kind='child')" if worker else 'NULL'
-                rows = con.execute("SELECT s.id,s.parent_session_id,s.started_at,s.ended_at,s.end_reason,s.last_activity_at," + worker_sql + " FROM sessions s WHERE s.source='subagent' AND s.parent_session_id IS NOT NULL ORDER BY max(coalesce(s.ended_at,0),coalesce(s.started_at,0),coalesce(s.last_activity_at,0)) DESC, s.id LIMIT 51").fetchall()
-            finally:
-                con.close()
-            inventories[name] = (identity, dict(parents), rows)
-            identities[identity].append(name)
-        except (OSError, sqlite3.Error, ValueError):
-            inventories[name] = None
-    owners = defaultdict(list)
-    for name, inv in inventories.items():
-        if inv:
-            for sid, source in inv[1].items():
-                owners[sid].append((name, source))
-    result = {name: {'availability': 'available' if inv and len(identities[inv[0]]) == 1 else 'unknown', 'children': [], 'truncated': bool(inv and len(inv[2]) > 50)} for name, inv in inventories.items()}
-    for name, inv in inventories.items():
-        if not inv or result[name]['availability'] != 'available':
-            continue
-        for sid, parent, started, ended, reason, last, worker in inv[2][:50]:
-            matches = owners.get(parent, [])
-            if len(matches) != 1 or matches[0][1] == 'subagent' or result[matches[0][0]]['availability'] != 'available':
-                result[name]['availability'] = 'unknown'
-                for owner, _ in matches:
-                    result[owner]['availability'] = 'unknown'
-                continue
-            owner = matches[0][0]
-            if owner != name and any(v is None for v in inventories.values()):
-                result[owner]['availability'] = 'unknown'
-                continue
-            last_seen = max(v for v in (started, last, 0) if isinstance(v, (int, float)) and math.isfinite(v))
-            if ended is not None or worker == 'terminal' or reason in ('completed', 'failed', 'interrupted'):
-                kind = reason if reason in ('completed', 'failed', 'interrupted') else 'ended'
-                terminal_at = ended if isinstance(ended, (int, float)) and math.isfinite(ended) else last_seen
-                if terminal_at < now - 30:
-                    continue
-            elif last_seen < now - 1200:
-                kind = 'stale'
-            elif worker == 'registered':
-                kind = 'queued'
-            else:
-                kind = 'recent'
-            result[owner]['children'].append({'id': sid, 'kind': kind, 'leased': sid in leased[owner]})
-    for name, item in result.items():
-        # Shared IDs avoid counting a lease and metadata row twice. Only rows
-        # positively classified as queued/recent are eligible; a lease whose
-        # metadata was omitted by the bound must not resurrect an ended row.
-        if len(item['children']) > 50:
-            item['children'] = item['children'][:50]
-            item['truncated'] = True
-        eligible = {row['id'] for row in item['children'] if row['kind'] in ('queued', 'recent')}
-        item['presentation_count'] = len(eligible)
-    return result
+def _completion_snapshot(source_id, homes, limit):
+    now = time.time_ns() // 1_000_000
+    return {'version': 3, 'source_id': source_id, 'server_epoch': SERVER_EPOCH,
+            'profiles': [_status.completion_row(name, home, now, limit) for name, home in homes]}
 
 
 def collect_snapshot(root: Path, limit: int = MAX_ROWS):
-    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_ROWS:
+    if type(limit) is not int or not 1 <= limit <= MAX_ROWS:
         raise ValueError('invalid limit')
-    root = Path(root)
-    homes = list(islice(_profile_homes(root), MAX_PROFILES + 1))
-    if len(homes) > MAX_PROFILES:
-        raise ValueError('profile inventory exceeds snapshot limit')
-    activity, leased = _collect_activity(root, homes)
-    metadata = _collect_child_metadata(root, homes, leased)
-    profiles = [_read_profile(root, name, home, limit) for name, home in homes]
-    for p in profiles:
-        p['activity'] = activity[p['profile']]
-        p['activity']['child_metadata'] = metadata[p['profile']]
-    return {'version': 2, 'source_root': 'default', 'source_id': _identity(str(root.resolve())),
-            'server_epoch': SERVER_EPOCH, 'profiles': profiles}
-
-
-@lru_cache(maxsize=1)
-def _status_collector():
-    spec = importlib.util.spec_from_file_location('sessioncrew_status', Path(__file__).resolve().parent / 'status.py')
-    collector = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(collector)
-    return collector
+    return _completion_snapshot(*_inventory(root), limit)
 
 
 @router.get('/status')
 def status():
-    root = get_default_hermes_root()
     try:
-        home = get_hermes_home().resolve()
-        homes = dict(_profile_homes(root))
-        if home not in {path.resolve() for path in homes.values()}:
-            raise HTTPException(status_code=403, detail='SessionCrew runtime outside profile inventory')
-        collector = _status_collector()
-        rows = collector.collect_status()
-        for row in rows:
-            owner_home = homes.get(row['profile'])
-            # An incomplete foreground scan cannot veto a separately verified oneshot.
-            if owner_home is not None and row.get('active_turn') is not False and (row['online'] or row.get('waiting')):
-                proof = _oneshot_activity(root, owner_home)
-                if proof is not None:
-                    row['active_turn'] = True
-                    row['oneshot_activity'] = proof
-            collector.project_execution_status(row)
-        return rows
+        return _status_rows(*_authorized_inventory())
     except OSError as exc:
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
 
 
 @router.get('/completion-snapshot')
 def snapshot():
-    root = get_default_hermes_root()
-    # Native plugin routing enforces the requesting profile's explicit consent.
-    # Independently restrict the runtime home to this root's real inventory.
     try:
-        home = get_hermes_home().resolve()
-        if home not in {path.resolve() for _, path in _profile_homes(root)}:
-            raise HTTPException(status_code=403, detail='SessionCrew runtime outside profile inventory')
-        return collect_snapshot(root)
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return _completion_snapshot(*_authorized_inventory(), MAX_ROWS)
     except OSError as exc:
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc

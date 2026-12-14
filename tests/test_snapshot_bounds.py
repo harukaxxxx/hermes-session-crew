@@ -12,7 +12,9 @@ def test_oversized_fleet_fails_visibly_instead_of_returning_partial_snapshot(tmp
     monkeypatch.setattr(api,'MAX_PROFILES',1,raising=False)
     monkeypatch.setattr(api,'get_default_hermes_root',lambda:tmp_path)
     monkeypatch.setattr(api,'get_hermes_home',lambda:tmp_path)
-    (tmp_path/'profiles'/'alpha').mkdir(parents=True)
+    home = tmp_path/'profiles'/'alpha'
+    home.mkdir(parents=True)
+    (home/'profile.yaml').touch()
     app=FastAPI();app.include_router(api.router,prefix='/api/plugins/sessioncrew')
     response=TestClient(app).get('/api/plugins/sessioncrew/completion-snapshot')
     assert response.status_code==503
