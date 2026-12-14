@@ -105,7 +105,7 @@ try{
  // Reorder midway, remove one pending owner, and age a directly fetched owner.
  await page.evaluate(async()=>{
   const client=window.officeClient
-  const recent=client.getQueryCache().findAll({queryKey:['sessioncrew','recent']}).find(q=>q.queryKey[6]==='Nova')
+  const recent=client.getQueryCache().findAll({queryKey:['sessioncrew','recent']}).find(q=>q.queryKey[7]==='Nova')
   client.setQueryData(recent.queryKey,recent.state.data,{updatedAt:Date.now()-10001})
   window.fixtureProfiles=window.fixtureProfiles.filter(p=>p.name!=='Orin').reverse()
   await client.refetchQueries({queryKey:['sessioncrew','roster']})

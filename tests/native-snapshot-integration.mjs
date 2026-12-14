@@ -13,7 +13,7 @@ const pending=[];const lines=createInterface({input:child.stdout});lines.on('lin
 function receive(){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('fixture timeout')),5000);pending.push({resolve:v=>{clearTimeout(timer);resolve(v)},reject})})}
 function request(command){const result=receive();child.stdin.write(JSON.stringify(command)+'\n');return result}
 let profile='default';const atom=v=>({get:()=>v}),route={connectionId:'conn',mode:'remote',profile:'alpha',targetProfile:'alpha'};let saved={},calls=0
-const host={state:{connectionId:atom('conn'),profile:{get:()=>profile}},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async()=>({sessions:[]})}
+const host={state:{connectionId:atom('conn'),gatewayProfile:{get:()=>profile}},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async()=>({sessions:[]})}
 const storage={get:async k=>saved[k],set:async(k,v)=>{saved[k]=structuredClone(v)}}
 const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 async function until(fn){const end=Date.now()+5000;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
@@ -24,8 +24,9 @@ try{
  const part=(a,b)=>{assert.ok(clientSource.includes(a)&&clientSource.includes(b));return clientSource.slice(clientSource.indexOf(a),clientSource.indexOf(b,clientSource.indexOf(a)))}
  const helperText=[part('export function profileScoped(', '\n/** A session\'s OWNER'),part('export function connectionScoped()', '\n// Whether the window'),part('export function hermesApi<T>(', '\n// ── Capability scope')].join('\n')
  globalThis.__nativeRailScope={get:()=>({profile,connectionId:'conn'})}
- const helpers=new SourceTextModule((await transform('const $apiRequestScope=globalThis.__nativeRailScope;\n'+helperText,{loader:'ts',format:'esm'})).code);await helpers.link(()=>{throw Error('unexpected import')});await helpers.evaluate()
- const imports={'@hermes/shared':{isStableOpen:()=>true,reconnectBackoffDelayMs:()=>0},'@/lib/host-capabilities':{hostHas:()=>false},'@/lib/with-timeout':{RECONNECT_ATTEMPT_TIMEOUT_MS:30000,withTimeout:x=>x},'./client':{$apiRequestScope:globalThis.__nativeRailScope,getApiRequestConnection:()=> 'conn',getApiRequestProfile:()=>profile,profileScoped:helpers.namespace.profileScoped,hermesApi:helpers.namespace.hermesApi}}
+const {localRestPrelude}=await import('./rest-v1-fixture.mjs')
+ const helpers=new SourceTextModule((await transform('const $apiRequestScope=globalThis.__nativeRailScope;\n'+localRestPrelude(clientSource)+helperText,{loader:'ts',format:'esm'})).code);await helpers.link(()=>{throw Error('unexpected import')});await helpers.evaluate()
+ const imports={'@hermes/shared':{isStableOpen:()=>true,pluginSocketPathFor:()=>{throw Error('unexpected socket request')},reconnectBackoffDelayMs:()=>0},'@/lib/host-capabilities':{hostHas:()=>false},'@/lib/with-timeout':{RECONNECT_ATTEMPT_TIMEOUT_MS:30000,withTimeout:x=>x},'./client':{$apiRequestScope:globalThis.__nativeRailScope,getApiRequestConnection:()=> 'conn',getApiRequestProfile:()=>profile,profileScoped:helpers.namespace.profileScoped,hermesApi:helpers.namespace.hermesApi}}
  const actualSdk=new SourceTextModule((await transform(await readFile(home+'/apps/desktop/src/api/plugins.ts','utf8'),{loader:'ts',format:'esm'})).code);await actualSdk.link(async name=>{const o=imports[name];assert.ok(o);return new SyntheticModule(Object.keys(o),function(){for(const [k,v] of Object.entries(o))this.setExport(k,v)})});await actualSdk.evaluate()
  const seen=[];window.hermesDesktop={api:async req=>{assert.equal(req.path,'/api/plugins/sessioncrew/completion-snapshot');assert.equal(req.method,'GET');calls++;seen.push(req.profile);const response=await request({snapshot:req.profile});assert.equal(response.status,200);return response.body}}
  const rest=(path,opts)=>actualSdk.namespace.pluginRest('sessioncrew',path,opts)

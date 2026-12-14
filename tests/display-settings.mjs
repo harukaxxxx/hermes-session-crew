@@ -1,4 +1,4 @@
-import {activityResponse} from './recent-activity-fixture.mjs'
+import {sessionListFixture} from './session-list-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {SourceTextModule,SyntheticModule} from 'node:vm'
@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 const require=createRequire((process.env.HERMES_CHECKOUT||process.env.HERMES_AGENT_ROOT)+'/package.json')
 const React=require('react'),{createRoot}=require('react-dom/client'),{JSDOM}=require('jsdom'),jsx=require('react/jsx-runtime'),{useQuery,QueryClient,QueryClientProvider}=require('@tanstack/react-query')
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'});globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
-const atom=value=>({get:()=>value}),host={state:{connectionId:atom('c'),profile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'},{name:'beta'},{name:'new'}]})},requestProfile:async(route,method,params)=>method==='session.list'?(params?.title!==undefined?{sessions:params.title==='Bot Chat'?[{id:'bot-root',resolved_id:'bot-tip',title:'Bot Chat',source:'tui'}]:[]}:{sessions:[{id:'one',title:'cron-like title',source:'desktop'},{id:'two',title:'Scheduled',source:'cron'},{id:'three',title:'Unknown source'},{id:'four',title:'Group room',source:'bot_room'}]}):{projects:[]}}
-const sdk={host,useValue:a=>a.get(),useQuery,Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null},source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
+const atom=value=>({get:()=>value}),host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'},{name:'beta'},{name:'new'}]})},requestProfile:async(route,method,params)=>method==='session.list'?(params?.title!==undefined?{sessions:params.title==='Bot Chat'?[{id:'bot-root',resolved_id:'bot-tip',title:'Bot Chat',source:'tui'}]:[]}:{sessions:[{id:'one',title:'cron-like title',source:'desktop'},{id:'two',title:'Scheduled',source:'cron'},{id:'three',title:'Unknown source'},{id:'four',title:'Group room',source:'bot_room'}]}):{projects:[]}}
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null},source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
 const mod=new SourceTextModule(source+'\nexport {createPreferences,Settings,Recent,officeStatus,recentData,profileVisible,DialogRestContext};');await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate()
 const {createPreferences,Settings,Recent,officeStatus,recentData,profileVisible,DialogRestContext}=mod.namespace
 for(const legacy of [undefined,false,true]){
@@ -17,11 +17,11 @@ for(const legacy of [undefined,false,true]){
  assert.equal(migrated.get().ready,true);assert.equal(migrated.get().developerMode,false,'legacy preferences migrate with developer mode off');assert.equal(migrated.get().showBotChat,false,'legacy preferences migrate with Bot Chat hidden');assert.equal(migrated.get().recentSessionCount,5,'legacy preferences default to five recent sessions');assert.equal(migrated.get().hiddenMessagingSources.includes('discord'),legacy===true);assert.equal(migrated.get().hiddenMessagingSources.includes('whatsapp_cloud'),legacy===true);assert.equal(migrated.get().hiddenMessagingSources.includes('future-adapter'),false);assert.equal(writes,0,'migration on read does not write');assert.deepEqual(migrated.get().hiddenProfiles,['beta'])
 }
 {let writes=0;const bad=createPreferences({get:async()=>({hideOffline:false,showCron:false,hiddenProfiles:[],hiddenMessagingSources:'discord'}),set:async()=>{writes++}});await new Promise(r=>setTimeout(r,10));assert.equal(bad.get().ready,false);assert.equal(bad.get().error.translationKey,'settings.readFailed');assert.equal(writes,0)}
-const rest=async(path,opts)=>activityResponse(opts)
+const rest=async()=>null
 assert.equal(officeStatus(undefined),'unknown');assert.equal(officeStatus({online:false}),'offline')
 assert.equal(profileVisible({name:'x',status:'unknown'},{hideOffline:true,hiddenProfiles:[]}),true);assert.equal(profileVisible({name:'x',status:'offline'},{hideOffline:true,hiddenProfiles:[]}),false);assert.equal(profileVisible({name:'x',status:'working'},{hideOffline:false,hiddenProfiles:['x']}),false)
-const owner={name:'alpha',connectionId:'c',route:{targetProfile:'alpha'}};const rows=(await recentData(owner,'background',rest)).rows;assert.deepEqual(rows.map(x=>x.source),['desktop','cron',null,'bot_room']);assert.ok(rows.every(x=>!x.botChat),'no Bot Chat lookup by default')
-const botRows=(await recentData(owner,'background',rest,true)).rows;assert.deepEqual(botRows.filter(x=>x.botChat).map(x=>[x.id,x.title]),[['bot-tip','Bot Chat']],'Bot Chat lookup resolves to the compression tip')
+const owner={name:'alpha',connectionId:'c',route:{connectionId:'c',profile:'alpha',targetProfile:'alpha',mode:'remote'}};const rows=(await recentData(owner)).rows;assert.deepEqual(rows.map(x=>x.source),['desktop','cron',null,'bot_room']);assert.ok(rows.every(x=>!x.botChat),'no Bot Chat lookup by default')
+const botRows=(await recentData(owner,'background',true)).rows;assert.deepEqual(botRows.filter(x=>x.botChat).map(x=>[x.id,x.title]),[['bot-tip','Bot Chat']],'Bot Chat lookup resolves to the compression tip')
 let saved;const storage={get:async k=>{assert.equal(k,'display-settings-v1');return saved},set:async(k,v)=>{assert.equal(k,'display-settings-v1');saved=structuredClone(v)}};let prefs=createPreferences(storage)
 const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),root=createRoot(document.getElementById('root'))
 const completion={watermark:()=>[],coverageReady:false,ackAll:()=>{}}

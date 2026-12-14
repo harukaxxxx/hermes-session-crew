@@ -1,8 +1,8 @@
+import {sessionListFixture} from './session-list-fixture.mjs'
 // Controlled React/SDK fixture: canonical Bot Chat visibility (showBotChat).
 // Bot Chat is identified by the backend's session_kind ('bot_chat' lineage of the hidden session
 // titled exactly 'Bot Chat'); group-chat plumbing ('hidden' kind or source 'bot_room') never shows.
 // No installation, gateway or live Desktop.
-import {activityResponse} from './recent-activity-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -20,18 +20,18 @@ const connection=atom('conn'),gateway=atom('open')
 // root with its compression tip as resolved_id. A visible bot_room row must still never list.
 const listCalls=[],opened=[];let titleLookup='ok'
 const listed=[{id:'normal1',title:'normal',source:'desktop'},{id:'room-visible',title:'Group: leaked room',source:'bot_room'}]
-const host={onEvent:()=>()=>{},openSession:async(id,opts)=>{opened.push([id,opts])},state:{connectionId:connection,profile:atom('default'),gateway},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),
+const host={onEvent:()=>()=>{},openSession:async(id,opts)=>{opened.push([id,opts])},state:{connectionId:connection,gatewayProfile:atom('default'),gateway},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),
  requestProfile:async(r,m,params)=>{
   if(m==='session.active_list'||m==='subagent.roster')return {sessions:[]}
   if(m!=='session.list')return {projects:[]}
   listCalls.push(structuredClone(params))
   if(params?.title!==undefined){if(titleLookup==='error')throw Error('invalid params for session.list: title');if(titleLookup==='rpc-error')return {error:{message:'nope'}};return {sessions:params.title==='Bot Chat'?[{id:'botroot',resolved_id:'bottip',title:'Bot Chat',source:'tui'}]:[]}}
   return {sessions:structuredClone(listed)}}}
-const storage={get:async k=>value[k],set:async(k,v)=>{if(k==='display-settings-v1')settingWrites++;value[k]=structuredClone(v)}};const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const storage={get:async k=>value[k],set:async(k,v)=>{if(k==='display-settings-v1')settingWrites++;value[k]=structuredClone(v)}};const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const row=(seq,id,source,kind)=>({seq,admission_id:'a-'+id,session_id:id,session_source:source,...(kind===undefined?{}:{session_kind:kind}),status:'started',outcome:null,generation:1})
 let snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:5,truncated:false,rows:[row(1,'bottip','tui','bot_chat'),row(2,'groupA','tui','hidden'),row(3,'room1','bot_room','hidden'),row(4,'room-visible','bot_room',null),row(5,'normal1','desktop',null)]}]}
 const complete=id=>{const r=snapshot.profiles[0].rows.find(x=>x.session_id===id);r.status='terminal';r.outcome='completed'}
-const rest=async(p,opts)=>p==='/recent-activity'?activityResponse(opts):p==='/completion-snapshot'?structuredClone(snapshot):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:{}}:{}
+const rest=async(p,opts)=>p==='/completion-snapshot'?structuredClone(snapshot):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:{}}:{}
 const source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
 const link=async m=>{await m.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await m.evaluate()}
 const mod=new SourceTextModule(source);await link(mod)

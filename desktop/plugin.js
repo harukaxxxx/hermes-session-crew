@@ -171,17 +171,11 @@ const messages = {
       projectFormat: "Unsupported project response format",
       projectNoPath: "Project has no available folder path",
       sessionFormat: "Unsupported session response format",
-      activityUnavailable: "Session activity ordering unavailable; retry",
       missingProjectId: "Creation response lacks a project ID; outcome unknown",
       rootChangedDialog: "Backend root changed; reopen the dialog",
       rootChangedBrowser: "Backend root changed; reopen the browser",
       routeNotUnique: "Could not find a unique profile route",
       unknown: "Unknown error",
-      otherProfilesUnsupported: "This version cannot read other profiles",
-      routingUnsupported: "This version does not support connection routing",
-      openUnsupported: "This version cannot open sessions",
-      createOtherUnsupported: "This version can create sessions only for the current profile",
-      openOtherUnsupported: "This version can open only the current profile",
       projectUiUnsupported: "This version lacks the public route or UI components needed to create a project",
       statusFormat: "Unsupported status source format",
       emptyGeneration: "Generation returned no content",
@@ -400,17 +394,11 @@ const messages = {
       projectFormat: "專案回應格式不支援",
       projectNoPath: "專案沒有可用的資料夾路徑",
       sessionFormat: "工作階段回應格式不支援",
-      activityUnavailable: "工作階段活動排序無法使用，請重試",
       missingProjectId: "建立回應缺少專案 ID，結果未知",
       rootChangedDialog: "後端根目錄已變更，請重新開啟對話框",
       rootChangedBrowser: "後端根目錄已變更，請重新開啟瀏覽器",
       routeNotUnique: "找不到唯一的設定檔路由",
       unknown: "未知錯誤",
-      otherProfilesUnsupported: "此版本不支援讀取其他設定檔",
-      routingUnsupported: "此版本不支援連線路由",
-      openUnsupported: "此版本不支援開啟工作階段",
-      createOtherUnsupported: "此版本只能建立目前設定檔的工作階段",
-      openOtherUnsupported: "此版本只能開啟目前設定檔",
       projectUiUnsupported: "此版本缺少建立專案所需的公開路由或介面元件",
       statusFormat: "狀態來源格式不支援",
       emptyGeneration: "生成回應沒有內容",
@@ -490,62 +478,51 @@ function displayName(p){
  if(name.toLowerCase()==='default') return 'Hermes'
  return name.replace(/[-_]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase())
 }
-const scopeError=e=>/^invalid params for session\.list: scope: Extra inputs are not permitted(?: — the client and the Hermes backend are out of sync \(different versions\); run `hermes update` and restart both)?$/i.test(typeof e==='string'?e:e?.message||e?.detail||'')
 const DEADLINE=30000
 function bounded(task,label){
  let timer
  return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new LocalizedTimeoutError(label)),DEADLINE)})]).finally(()=>clearTimeout(timer))
 }
-async function requestOwner(owner,method,params,spawnPriority='background',beforeDispatch){
- if(typeof host.requestProfile==='function') return bounded(()=>{beforeDispatch?.();return host.requestProfile(owner.route,method,params,DEADLINE,{spawnPriority})},method)
- if(!beforeDispatch&&host.state.connectionId.get()===owner.connectionId && host.state.profile.get()===owner.name && typeof host.request==='function') return bounded(()=>host.request(method,params),method)
- throw new LocalizedError('errors.otherProfilesUnsupported')
+function assertOwnerConnection(owner){
+ if(!owner?.route||owner.route.connectionId!==owner.connectionId||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.connectionChanged')
 }
-async function recentData(owner,spawnPriority='background',rest=null,botChat=false){
- const connection=host.state.connectionId.get(),profile=host.state.profile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
- const dispose=[host.state.connectionId,host.state.profile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)changed=true}):null)
- const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
- try{return await recentDataScoped(owner,spawnPriority,rest,sameScope,botChat)}finally{for(const off of dispose)if(typeof off==='function')off()}
+async function requestOwner(owner,method,params,spawnPriority='background',beforeDispatch){
+ return bounded(()=>{assertOwnerConnection(owner);beforeDispatch?.();return host.requestProfile(owner.route,method,params,DEADLINE,{spawnPriority})},method)
+}
+async function recentData(owner,spawnPriority='background',botChat=false){
+ const connection=host.state.connectionId.get(),profile=host.state.gatewayProfile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
+ const dispose=[host.state.connectionId,host.state.gatewayProfile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.gatewayProfile.get()!==profile)changed=true}):null)
+ const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
+ try{return await recentDataScoped(owner,spawnPriority,sameScope,botChat)}finally{for(const off of dispose)if(typeof off==='function')off()}
 }
 const BOT_CHAT_TITLE='Bot Chat'
-async function recentDataScoped(owner,spawnPriority,rest,sameScope,botChat=false){
- const list=params=>{
-  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
-  return requestOwner(owner,'session.list',params,spawnPriority)
+const recentTime=row=>[row.last_active_at,row.last_active,row.updated_at,row.started_at].find(t=>Number.isFinite(t)&&t>0)??null
+async function recentDataScoped(owner,spawnPriority,sameScope,botChat){
+ const requireScope=()=>{if(!sameScope())throw new LocalizedError('errors.connectionChanged')}
+ const list=async params=>{
+  requireScope()
+  const result=await requestOwner(owner,'session.list',params,spawnPriority,requireScope)
+  requireScope()
+  return result
  }
- let result
- try { result=await list({limit:200,scope:'stored'}); if(result?.error) throw result.error }
- catch(e){if(!scopeError(e)) throw e;result=await list({limit:200})}
- if(result?.error || !Array.isArray(result?.sessions) || (result.scope!=null && result.scope!=='stored')) throw new LocalizedError('errors.sessionFormat')
- // Canonical stored history excludes open canonical sessions; legacy has no scope.
- let sessions=result.sessions
- if(result.scope==='stored'){
-  const live=await list({limit:200,scope:'live'})
-  if(live?.error || live?.scope!=='live' || !Array.isArray(live.sessions)) throw new LocalizedError('errors.liveSessionFormat')
-  sessions=[...live.sessions,...sessions]
- }
+ // The canonical picker projection includes last_active_at in Unix seconds.
+ const stored=await list({limit:200,scope:'stored',picker:true})
+ if(stored?.error)throw stored.error
+ if(stored?.scope!=='stored'||!Array.isArray(stored.sessions))throw new LocalizedError('errors.sessionFormat')
+ const live=await list({limit:200,scope:'live',picker:true})
+ if(live?.error||live?.scope!=='live'||!Array.isArray(live.sessions))throw new LocalizedError('errors.liveSessionFormat')
  const seen=new Map(),unique=[]
- for(const x of sessions){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id);if(previous){if(previous.source!==source)previous.sourceConflict=true}else{const entry={...x,source,sourceConflict:false};seen.set(x.id,entry);unique.push(entry)}}
+ for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
  if(botChat){
   // Canonical Bot Chat is hidden from session.list; the public exact-title lookup returns only it
   // (never group-chat rows) and resolves its compression lineage to the live tip. Failure means no row.
   let found=[]
   try{const r=await list({title:BOT_CHAT_TITLE});if(!r?.error&&Array.isArray(r?.sessions))found=r.sessions}catch{}
-  for(const x of found){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true};seen.set(id,entry);unique.push(entry)}
+  for(const x of found){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
  }
- let activity={}
- if(unique.length){
-  const profile=typeof owner.route==='string'?owner.name:owner.route?.targetProfile
-  if(!profile||!sameScope()||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.routingUnsupported')
-  if(typeof rest!=='function')throw new LocalizedError('errors.activityUnavailable')
-  let data
-  try{data=await rest('/recent-activity',{method:'POST',body:{profile,ids:unique.map(x=>x.id)},timeoutMs:10000})}catch{throw new LocalizedError('errors.activityUnavailable')}
-  if(!sameScope()||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.routingUnsupported')
-  if(data?.profile!==profile||!data.activity||typeof data.activity!=='object'||Array.isArray(data.activity)||unique.some(x=>!Object.hasOwn(data.activity,x.id)||(data.activity[x.id]!==null&&(typeof data.activity[x.id]!=='number'||!Number.isFinite(data.activity[x.id])||data.activity[x.id]<=0))))throw new LocalizedError('errors.activityUnavailable')
-  activity=data.activity
- }
- // Unknown timestamps retain input order after known activity; unread is independent.
- const rows=unique.map((x,index)=>({x,index,time:typeof activity[x.id]==='number'&&Number.isFinite(activity[x.id])&&activity[x.id]>0?activity[x.id]:null})).sort((a,b)=>(b.time??-Infinity)-(a.time??-Infinity)||a.index-b.index).slice(0,200).map(({x,time})=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),last_activity_at:time,last_active:x.last_active,updated_at:x.updated_at,started_at:x.started_at}))
+ if(!sameScope())throw new LocalizedError('errors.connectionChanged')
+ // Untimed rows retain their relative native order; unread is independent.
+ const rows=unique.sort((a,b)=>(b.time??0)-(a.time??0)).slice(0,200).map(x=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),last_activity_at:x.time}))
  return {rows}
 }
 async function projectData(owner,spawnPriority='background',beforeDispatch){
@@ -555,24 +532,17 @@ async function projectData(owner,spawnPriority='background',beforeDispatch){
  for(const p of tree.projects){const label=p.isNoProject?{fallback:'project.home'}:typeof p.label==='string'&&p.label.trim()?p.label:{fallback:'project.uncategorized'};for(const id of p.sessionIds||[]) if(typeof id==='string'&&!projects.has(id)) projects.set(id,label);for(const repo of p.repos||[]) for(const group of repo.groups||[]) for(const row of group.sessions||[]) if(typeof row.id==='string'&&!projects.has(row.id)) projects.set(row.id,label)}
  return {labels:Object.fromEntries(projects),choices:tree.projects.filter(p=>!p.isNoProject&&(!p.isAuto||(Array.isArray(p.sessionIds)&&p.sessionIds.some(id=>typeof id==='string'&&id)))).map(p=>{const path=typeof p.path==='string'&&p.path.trim()?p.path.trim():(p.repos||[]).find(r=>typeof r.path==='string'&&r.path.trim())?.path?.trim()||'';return {id:p.id,label:p.label||p.id||{fallback:'project.untitled'},path,copyPath:typeof p.path==='string'?p.path:'',icon:typeof p.icon==='string'&&p.icon.trim()?p.icon.trim():'',color:typeof p.color==='string'?p.color:'',isAuto:!!p.isAuto,stored:p.isAuto===false&&p.isNoProject===false}})}
 }
-function routeFor(name,connectionId,activeProfile,routes){
- if(routes===null){if(connectionId==null) return name;throw new LocalizedError('errors.routingUnsupported')}
+function routeFor(name,connectionId,routes){
  if(!Array.isArray(routes)) throw new LocalizedError('errors.routeFormat')
  const valid=routes.filter(r=>r && typeof r.connectionId==='string'&&r.connectionId.trim()&&typeof r.profile==='string'&&r.profile.trim()&&typeof r.targetProfile==='string'&&r.targetProfile.trim()&&['local','remote'].includes(r.mode))
- let source=connectionId
- if(source==null){const primary=valid.filter(r=>r.mode==='local'&&r.profile===activeProfile&&r.primary===true);if(primary.length===1) source=primary[0].connectionId;else {const local=[...new Set(valid.filter(r=>r.mode==='local'&&r.profile===activeProfile).map(r=>r.connectionId))];if(local.length===1) source=local[0]}}
- const matches=valid.filter(r=>r.connectionId===source&&r.profile===name)
+ const matches=valid.filter(r=>r.connectionId===connectionId&&r.profile===name)
  if(matches.length!==1) throw new LocalizedError('errors.routeNotUnique')
  return matches[0]
 }
 const launchOwnerKey=({connectionId,name,route})=>JSON.stringify([route?.connectionId??connectionId,name])
-const launchDestination=({connectionId,route})=>JSON.stringify(typeof route==='string'?[connectionId,route]:[route.connectionId,route.profile,route.targetProfile])
+const launchDestination=({connectionId,route})=>JSON.stringify([connectionId,route.connectionId,route.profile,route.targetProfile])
 async function openOwned(owner,id){
- if(typeof host.openSession!=='function') throw new LocalizedError('errors.openUnsupported')
- if(typeof owner.route==='string'){
-  if(host.state.connectionId.get()!==owner.connectionId || host.state.profile.get()!==owner.name) throw new LocalizedError('errors.openOtherUnsupported')
-  return host.openSession(id,{profile:owner.name,intent:'in-place'})
- }
+ assertOwnerConnection(owner)
  return host.openSession(id,{route:owner.route,intent:'in-place'})
 }
 // A plugin-owned overlay remains visible even when macOS hides native scrollbars.
@@ -617,14 +587,15 @@ const rowArcCss=`[data-session-waiting]{width:14px;text-align:center;transform:s
 const activityScope={generation:0,listeners:new Set(),initialized:false}
 function initActivityScope(){
  if(activityScope.initialized)return;activityScope.initialized=true
- for(const atom of [host.state.gateway,host.state.connectionId,host.state.profile]){let last=atom?.get?.();atom?.subscribe?.(()=>{const next=atom.get();if(next===last)return;last=next;activityScope.generation++;for(const fn of activityScope.listeners)fn()})}
+ for(const atom of [host.state.gateway,host.state.connectionId,host.state.gatewayProfile]){let last=atom?.get?.();atom?.subscribe?.(()=>{const next=atom.get();if(next===last)return;last=next;activityScope.generation++;for(const fn of activityScope.listeners)fn()})}
 }
 const subscribeActivityScope=fn=>(activityScope.listeners.add(fn),()=>activityScope.listeners.delete(fn))
 const getActivityGeneration=()=>activityScope.generation
+const matchesGatewayScope=(connection,profile,epoch,generation)=>activityScope.generation===generation&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&(sdk.gatewayActivationEpoch?.()??null)===epoch
 function useActivityScope(){
  initActivityScope();const generation=useSyncExternalStore(subscribeActivityScope,getActivityGeneration,getActivityGeneration)
  const epoch=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- return {generation,epoch,gateway:host.state.gateway?.get?.()??null,connection:host.state.connectionId?.get?.()??null,profile:host.state.profile?.get?.()??null}
+ return {generation,epoch,gateway:host.state.gateway?.get?.()??null,connection:host.state.connectionId?.get?.()??null,profile:host.state.gatewayProfile.get()}
 }
 function useRowActivity(owner,rows){
  const rest=useContext(DialogRestContext),{activity}=useProfileInputWaiting(owner,rest,false),states=activity?.states||{}
@@ -636,7 +607,7 @@ function useProfileInputWaiting(owner,rest,poll=true){
  const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,key=JSON.stringify([generation,connection,profile,epoch,owner?.name,route])
  const supported=!!owner&&!!rest&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&route.targetProfile===owner.name
  const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:async()=>{
-  const started=Date.now(),sameScope=()=>activityScope.generation===generation&&host.state.gateway?.get?.()==='open'&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&(typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===epoch)
+  const started=Date.now(),sameScope=()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation)
   const [active,roster]=await Promise.all([requestOwner(owner,'session.active_list',{profile:owner.name}),requestOwner(owner,'subagent.roster',{profile:owner.name}).catch(()=>null)]);if(!sameScope()||!Array.isArray(active?.sessions)||active.sessions.length>200)throw Error('activity unavailable')
   const ids=[],seen=new Set();for(const r of active.sessions){if(!r||typeof r.session_key!=='string'||!r.session_key||r.session_key.length>256||r.id!==r.session_key||typeof r.source!=='string'||!r.source||!['working','waiting','starting','idle'].includes(r.status)||seen.has(r.session_key))throw Error('invalid activity');seen.add(r.session_key);ids.push(r.session_key)}
   const ownership=ids.length?await rest('/row-owners',{method:'POST',body:{ids},timeoutMs:10000}):null
@@ -706,7 +677,7 @@ const recentRowPadding=8,recentChevron={width:12,flexShrink:0,textAlign:'center'
 const recentRowPaddingRight=recentRowPadding+scrollCueWidth+scrollCueRight
 const normalizeRecentSessionCount=count=>recentSessionCounts.includes(count)?count:defaultRecentSessionCount
 const recentStaleTime=10000
-const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId,owner?.name,typeof route==='string'?'legacy':route?.connectionId,route?.profile,route?.targetProfile,route?.mode]}
+const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId,owner?.name,route?.connectionId,route?.profile,route?.targetProfile,route?.mode]}
 // The trailing variant keeps the Bot Chat lookup out of the default query; off stays the historical key.
 const recentQueryKey=(scope,owner,botChat=false)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),botChat?'bot-chat':0]
 // Bot Chat rows come only from the canonical title lookup and follow showBotChat; group-chat rooms never list.
@@ -730,13 +701,12 @@ const avatarContextCss=`
 `
 function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
  const tr=useTranslator()
- const activeConnection=useValue(host.state.connectionId),activeProfile=useValue(host.state.profile),activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- const recentRest=useContext(DialogRestContext)
+ const {connection:activeConnection,profile:activeProfile,epoch:activation,generation}=useActivityScope()
  const baseCount=normalizeRecentSessionCount(settings.recentSessionCount)
  const [page,setPage]=useState({baseCount,extra:0}),[atBottom,setAtBottom]=useState(false),[projectGeneration,setProjectGeneration]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),rowLock=useRef(false),latestIntent=useRef(null),quickStarted=useRef(false)
  if(page.baseCount!==baseCount)setPage({baseCount,extra:0})
  const count=baseCount*3+(page.baseCount===baseCount?page.extra:0)
- const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation],owner,botChat),intentKey=JSON.stringify(queryKey)
+ const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation,generation],owner,botChat),intentKey=JSON.stringify(queryKey)
  const menuIsCurrent=menu?.isCurrent
  function liveMenuOwner(){
   if(!owner||!menuIsCurrent()||activation!==null&&typeof sdk.gatewayActivationEpoch==='function'&&sdk.gatewayActivationEpoch()!==activation)return null
@@ -761,7 +731,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const queryState=()=>sdk.queryClient?.getQueryState?.(queryKey)
  // Consume the open/retry intent once; interval and focus callbacks stay background.
  const recentIntent=useRef(null)
- const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,recentRest,botChat)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
+ const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,botChat)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
  useEffect(()=>{if(q.data)recentIntent.current=intentKey},[intentKey,q.data])
  useEffect(()=>{
   if(latestIntent.current&&latestIntent.current.key!==intentKey){latestIntent.current=null;setBusy(false)}
@@ -940,11 +910,11 @@ function useProjectRowActions({owner,isCurrent,getLiveOwner,projectOpen,choices,
  })
 
  function capture(row,trigger){
-  return {row,trigger,label:row?projectLabelText(row,tr):'',owner:{...owner,route:typeof owner.route==='string'?owner.route:{...owner.route}},
-   epoch:sdk.gatewayActivationEpoch?.(),profile:host.state.profile.get(),panel:panel.current}
+  return {row,trigger,label:row?projectLabelText(row,tr):'',owner:{...owner,route:{...owner.route}},
+   epoch:sdk.gatewayActivationEpoch?.(),profile:host.state.gatewayProfile.get(),panel:panel.current}
  }
  function inScope(target){
-  if(!target?.panel||target.panel!==panel.current||!latest.current?.projectOpen||!isCurrent()||host.state.profile.get()!==target.profile||sdk.gatewayActivationEpoch?.()!==target.epoch)return false
+  if(!target?.panel||target.panel!==panel.current||!latest.current?.projectOpen||!isCurrent()||host.state.gatewayProfile.get()!==target.profile||sdk.gatewayActivationEpoch?.()!==target.epoch)return false
   const current=getLiveOwner(launchDestination(target.owner))
   return !!current&&current.name===target.owner.name&&current.route?.mode===target.owner.route?.mode
  }
@@ -1066,9 +1036,9 @@ function ProjectDialog({owner:ownerProp,ownerName,isCurrent,onClose,onCreated,on
  const mkdirUnknown=useRef(false),alive=useRef(true),lock=useRef(false),generation=useRef(false),route=owner.route,unknownKey=JSON.stringify([route.connectionId,route.targetProfile])
  useEffect(()=>{alive.current=true;return ()=>{alive.current=false}},[])
  const activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- const [scope]=useState(()=>({connection:host.state.connectionId.get(),profile:host.state.profile.get(),epoch:typeof sdk.gatewayActivationEpoch==='function'?sdk.gatewayActivationEpoch():null})),lost=useRef(false)
- const scopeValid=()=>!lost.current&&isCurrent()&&typeof scope.connection==='string'&&typeof host.activeConnectionId==='function'&&host.activeConnectionId()===scope.connection&&typeof scope.epoch==='number'&&sdk.gatewayActivationEpoch()===scope.epoch&&scope.connection===owner.connectionId&&scope.connection===owner.route.connectionId&&host.state.connectionId.get()===scope.connection&&host.state.profile.get()===scope.profile
- useEffect(()=>{const check=()=>{if(host.state.connectionId.get()!==scope.connection||host.state.profile.get()!==scope.profile){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}};const a=host.state.connectionId.subscribe(check),b=host.state.profile.subscribe(check);return ()=>{a();b()}},[])
+ const [scope]=useState(()=>({connection:host.state.connectionId.get(),profile:host.state.gatewayProfile.get(),epoch:typeof sdk.gatewayActivationEpoch==='function'?sdk.gatewayActivationEpoch():null})),lost=useRef(false)
+ const scopeValid=()=>!lost.current&&isCurrent()&&typeof scope.connection==='string'&&typeof host.activeConnectionId==='function'&&host.activeConnectionId()===scope.connection&&typeof scope.epoch==='number'&&sdk.gatewayActivationEpoch()===scope.epoch&&scope.connection===owner.connectionId&&scope.connection===owner.route.connectionId&&host.state.connectionId.get()===scope.connection&&host.state.gatewayProfile.get()===scope.profile
+ useEffect(()=>{const check=()=>{if(host.state.connectionId.get()!==scope.connection||host.state.gatewayProfile.get()!==scope.profile){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}};const a=host.state.connectionId.subscribe(check),b=host.state.gatewayProfile.subscribe(check);return ()=>{a();b()}},[])
  useEffect(()=>{if(activation!==scope.epoch){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}},[activation])
  const visible=()=>alive.current&&isCurrent()
  const groups=[[tr('project.ideaCategoryNotes'),tr('project.ideaNotes')],[tr('project.ideaCategoryHabits'),tr('project.ideaHabits')],[tr('project.ideaCategoryLearning'),tr('project.ideaLearning')],[tr('project.ideaCategoryCreative'),tr('project.ideaCreative')],[tr('project.ideaCategoryExplore'),tr('project.ideaExplore')],[tr('project.ideaCategoryTools'),tr('project.ideaTools')]]
@@ -1155,11 +1125,9 @@ function Launchers({owner,ownerName,isCurrent,getLiveOwner,isLaunching,beginLaun
    if(record.phase==='pre-dispatch'){
     if(project&&!project.path)throw new LocalizedError('errors.projectNoPath')
     const params=project?{source:'desktop',cwd:project.path,cwd_explicit:true}:{source:'desktop'}
-    const sameOwner=host.state.connectionId.get()===dispatchOwner.connectionId&&host.state.profile.get()===dispatchOwner.name
-    const routed=typeof host.requestProfile==='function'
-    if(((typeof dispatchOwner.route==='string'||!routed)&&!sameOwner)||(!routed&&typeof host.request!=='function'))throw new LocalizedError('errors.createOtherUnsupported')
+    assertOwnerConnection(dispatchOwner)
     record.phase='dispatched'
-    const result=routed?await host.requestProfile(dispatchOwner.route,'session.create',params,undefined,{spawnPriority:'foreground'}):await host.request('session.create',params)
+    const result=await host.requestProfile(dispatchOwner.route,'session.create',params,undefined,{spawnPriority:'foreground'})
     if(result?.error)return
     const id=[result?.stored_session_id,result?.session_key,result?.session_id].find(value=>typeof value==='string'&&value.trim())
     if(!id)return
@@ -1417,7 +1385,7 @@ function snapshotReason(q,now,enabled){
 }
 function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
  const scope=JSON.stringify([connection,profile,epoch,generation]), current=useRef(scope);current.current=scope
- const sameScope=()=>current.current===scope&&activityScope.generation===generation&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&(typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===epoch)
+ const sameScope=()=>current.current===scope&&matchesGatewayScope(connection,profile,epoch,generation)
  const history=useRef(null);if(history.current?.scope!==scope)history.current={scope,starts:new Map(),idleFences:new Map(),estimateFences:new Map(),oneshotFences:new Map(),statusRefresh:0}
  const statusHistory=history.current
  const [clock,tick]=useState(()=>Date.now())
@@ -1577,24 +1545,29 @@ function restoreSnapshotLedger(state,saved){
 }
 // Backend presentation class: 'bot_chat' (canonical Bot Chat lineage) or 'hidden' (group-chat plumbing).
 const sessionKind=k=>k==='bot_chat'||k==='hidden'?k:null
-function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingSources,preferences,showBotChat=false){
+function useCompletion(storage,rest,{connection,profile,epoch:activation,generation:scopeGeneration},showCron,hiddenMessagingSources,preferences,showBotChat=false){
  const tr=useTranslator()
  const focusIdAtom=host.state.focusedStoredSessionId,focusOwnerAtom=host.state.focusedSessionOwner
  const focusedId=useSyncExternalStore(fn=>focusIdAtom?.subscribe?.(fn)||(()=>{}),()=>focusIdAtom?.get?.()??null,()=>null)
  const focusedOwner=useSyncExternalStore(fn=>focusOwnerAtom?.subscribe?.(fn)||(()=>{}),()=>focusOwnerAtom?.get?.()??null,()=>null)
  const focusedMatches=(owner,id)=>{const current=focusOwnerAtom?.get?.();return !!current&&typeof current.connectionId==='string'&&current.connectionId===connection&&current.profile===owner&&focusIdAtom?.get?.()===id}
- const activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
  const [generation,retry]=useState(0),[,render]=useState(0),ref=useRef(null)
- const scope=JSON.stringify([connection??null,profile,activation,generation])
+ const scope=JSON.stringify([connection,profile,activation,scopeGeneration,generation])
  if(!ref.current||ref.current.scope!==scope)ref.current={scope,ready:false,failed:false,baseline:null,known:null,gap:false,rows:[],observed:new Map(),cleared:new Map(),queue:Promise.resolve()}
- const state=ref.current
- const q=useQuery({queryKey:['sessioncrew','completion-snapshot',connection,profile,activation,generation],enabled:!!profile&&typeof rest==='function',retry:false,refetchOnWindowFocus:false,refetchOnReconnect:false,refetchInterval:query=>query.state.status==='success'&&query.state.fetchFailureCount===0?15000:false,queryFn:async()=>{const data=validateSnapshot(await rest('/completion-snapshot',{method:'GET',timeoutMs:30000}));if(host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)throw new LocalizedError('errors.connectionChanged');return data}})
+ const state=ref.current,sameScope=()=>ref.current===state&&matchesGatewayScope(connection,profile,activation,scopeGeneration)
+ const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration]
+ const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,refetchOnWindowFocus:false,refetchOnReconnect:false,refetchInterval:15000,queryFn:async({signal}={})=>{
+  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
+  const data=validateSnapshot(await rest('/completion-snapshot',{method:'GET',timeoutMs:30000}))
+  if(signal?.aborted||!sameScope())throw new LocalizedError('errors.connectionChanged')
+  return data
+ }})
  const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
  const observed=JSON.stringify((q.isError||q.fetchFailureCount?[]:q.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]))
  useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
-  const update=()=>{if(!live||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation]})||[],snapshot=cache?.find({queryKey:['sessioncrew','completion-snapshot',connection,profile,activation,generation],exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?(snapshot.state.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
+  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?(snapshot.state.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
   update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
- },[preferences,observed,connection,profile,activation,generation,queryClient])
+ },[preferences,observed,state,queryClient])
  useEffect(()=>{let live=true
   state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;restoreSnapshotLedger(state,saved);state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
   return()=>{live=false}
@@ -1604,7 +1577,7 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   if(!q.data||q.isFetching)return
   const data=q.data,completionObservation={since:q.dataUpdatedAt/1000,generation:activityScope.generation}
   state.queue=queueSnapshotStorage(async()=>{
-   if(state.failed||!state.ready||ref.current!==state)return
+   if(state.failed||!state.ready||!sameScope())return
    const source=JSON.stringify([connection??null,data.source_id,data.server_epoch]),old=state.baseline
    if(old&&old.source!==source)state.gap=false
    let rows=state.rows.slice();const observed=new Map(state.observed)
@@ -1647,7 +1620,7 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   }).catch(()=>{if(ref.current===state){state.failed=true;state.baseline=null;render(n=>n+1)}})
  },[q.data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage,connection])
  state.queryError=q.isError
- const usable=()=>ref.current===state&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile
+ const usable=()=>ref.current===state&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&sameScope()
  const matches=(x,owner,id)=>sameSnapshotDataset(x.source,state.baseline?.source)&&x.database===state.baseline?.profiles.get(owner?.name)?.database_id&&x.connection===JSON.stringify(owner?.connectionId??null)&&x.owner===owner?.name&&x.session===id&&!x.read
  // Record only a durable acknowledgement of the last presentation-relevant
  // unread event. Background suppression and waiting hands never alter ledger
@@ -1676,14 +1649,14 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   }).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}})
  },[focusedId,focusedOwner,state,state.rows,state.baseline,q.isError,storage])
  const activityFor=name=>{
-  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return null
+  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||!sameScope())return null
   const a=q.data.profiles.find(p=>p.profile===name)?.activity
   if(!a||a.version!==1||a.coverage!=='observed'||a.definition!=='native active-turn lease'||!Number.isSafeInteger(a.observed_active_count)||a.observed_active_count<0||typeof a.observed_child_active!=='boolean'||!Number.isFinite(a.observed_at)||!Array.isArray(a.unknown_reasons)||!a.unknown_reasons.every(x=>typeof x==='string'))return null
   if(Object.hasOwn(a,'observed_child_count')&&(!Number.isSafeInteger(a.observed_child_count)||a.observed_child_count<0||a.observed_child_count>1000000))return {...a,observed_child_count:null,observed_child_active:null}
   return a
  }
  const childMetadataFor=name=>{
-  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return null
+  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||!sameScope())return null
   const a=q.data.profiles.find(p=>p.profile===name)?.activity,m=a?.child_metadata
   if(m===undefined)return undefined // old backend: retain the lease-only fallback
   if(a.version!==1||!Number.isFinite(a.observed_at)||!m||m.availability!=='available'||!Number.isSafeInteger(m.presentation_count)||m.presentation_count<0||m.presentation_count>50||!Array.isArray(m.children)||m.children.length>50||!m.children.every(x=>x&&typeof x.id==='string'&&x.id.length>0&&x.id.length<=256&&['queued','recent','stale','ended','completed','failed','interrupted'].includes(x.kind)&&typeof x.leased==='boolean')||new Set(m.children.filter(x=>x.kind==='queued'||x.kind==='recent').map(x=>x.id)).size!==m.presentation_count)return null
@@ -1736,8 +1709,8 @@ function createPreferences(storage){
 function Settings({preferences}){
  const tr=useTranslator()
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
- const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||host.state.connectionId.get()!==connectionId||host.state.profile.get()!==profile)throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
+ const {connection:connectionId,profile,epoch,generation}=useActivityScope()
+ const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile,epoch,generation],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||!matchesGatewayScope(connectionId,profile,epoch,generation))throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
  const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,showBotChat:settings.showBotChat,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
  const disabled=!settings.ready||settings.pending
  const description={fontSize:12,lineHeight:1.5,color:'var(--ui-text-secondary)',margin:'3px 0 0'}
@@ -1756,16 +1729,16 @@ function Settings({preferences}){
  ]})
  return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
 }
-function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selectedRef,botChat=false}){
+function useRecentPrewarm({connection,profile,activation,generation,owners,ready,selectedRef,botChat=false}){
  const latest=useRef(null),inFlight=useRef(false),wake=useRef(null)
  React.useLayoutEffect(()=>{
   const client=sdk.queryClient,cache=client?.getQueryCache?.()
-  if(!profile||!rest||!client?.prefetchQuery||!client.getQueryState||!client.isFetching||!cache?.subscribe||typeof document==='undefined')return
-  const scope=[connection,profile,activation],prefix=['sessioncrew','recent',...scope]
+  if(!profile||!client?.prefetchQuery||!client.getQueryState||!client.isFetching||!cache?.subscribe||typeof document==='undefined')return
+  const scope=[connection,profile,activation,generation],prefix=['sessioncrew','recent',...scope]
   const attempted=new Set()
   let queue=null,timer=null,stopped=false
-  const atoms=[host.state.connectionId,host.state.profile]
-  const sameScope=()=>!stopped&&atoms[0].get()===connection&&atoms[1].get()===profile&&(activation===null||typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===activation)
+  const atoms=[host.state.connectionId,host.state.gatewayProfile]
+  const sameScope=()=>!stopped&&matchesGatewayScope(connection,profile,activation,generation)
   const canRun=()=>sameScope()&&latest.current?.ready&&document.visibilityState==='visible'&&navigator.onLine!==false&&!selectedRef.current&&!inFlight.current&&!client.isFetching({queryKey:prefix})
   const clear=()=>{clearTimeout(timer);timer=null}
   async function next(){
@@ -1779,7 +1752,7 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
     attempted.add(name);inFlight.current=true
     try{
      // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
-     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',rest,botChat),staleTime:recentStaleTime,retry:false,networkMode:'always'})
+     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',botChat),staleTime:recentStaleTime,retry:false,networkMode:'always'})
     }finally{inFlight.current=false;wake.current?.()}
     return
    }
@@ -1795,7 +1768,7 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
   const unsubscribe=cache.subscribe(event=>{
    const key=event.query?.queryKey
    if(event.type!=='updated'||!key||!prefix.every((part,i)=>key[i]===part))return
-   if(event.action?.type==='fetch')attempted.add(key[6])
+   if(event.action?.type==='fetch')attempted.add(key[prefix.length+1])
    pump()
   })
   const unwatch=atoms.map(atom=>atom.subscribe?.(()=>{if(!sameScope()){stopped=true;clear()}}))
@@ -1806,15 +1779,16 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
    document.removeEventListener('visibilitychange',pump)
    window.removeEventListener('online',pump);window.removeEventListener('offline',pump)
   }
- },[connection,profile,activation,rest,selectedRef,botChat])
+ },[connection,profile,activation,generation,selectedRef,botChat])
  React.useLayoutEffect(()=>{latest.current={owners,ready};wake.current?.()})
 }
 function Rail({storage,rest,preferences,lastQuotes}){
  const tr=useTranslator()
- const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
+ const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.gatewayProfile)
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const completion=useCompletion(storage,rest,connectionId,profile,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat)
- const activityScopeNow=useActivityScope(),[office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
+ const activityScopeNow=useActivityScope()
+ const completion=useCompletion(storage,rest,activityScopeNow,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat)
+ const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
   if(activity&&(activity.working||activity.background.length||activity.waiting)){
@@ -1845,16 +1819,16 @@ function Rail({storage,rest,preferences,lastQuotes}){
  useEffect(()=>{select(null)},[connectionId,profile,select])
  useEffect(()=>{
   // Observe transitions even if React batches a switch away and back.
-  const atoms=[host.state.connectionId,host.state.profile]
+  const atoms=[host.state.connectionId,host.state.gatewayProfile]
   let scope=atoms.map(atom=>atom.get())
   const check=()=>{const next=atoms.map(atom=>atom.get());if(next.some((value,i)=>value!==scope[i])){scope=next;select(null)}}
   const dispose=atoms.map(atom=>atom.subscribe?.(check))
   return()=>{dispose.forEach(fn=>fn?.());selectionEpoch.current++}
  },[select])
- const routes=useQuery({queryKey:['sessioncrew','routes',connectionId,profile,routeGeneration,activation],queryFn:()=>typeof host.profileRoutes==='function'?bounded(()=>host.profileRoutes(),'common.routeLookup'):Promise.resolve(null),enabled:!!profile,retry:false})
+ const routes=useQuery({queryKey:['sessioncrew','routes',connectionId,profile,routeGeneration,activation,activityScopeNow.generation],queryFn:async()=>{const data=await bounded(()=>host.profileRoutes(),'common.routeLookup');if(!matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation))throw new LocalizedError('errors.connectionChanged');return data},enabled:!!profile,retry:false})
  const liveRoutes=useRef(null)
  React.useLayoutEffect(()=>{liveRoutes.current=routes.isSuccess?{connectionId,profile,data:routes.data}:null},[connectionId,profile,routes.isSuccess,routes.data])
- const q=useQuery({queryKey:['sessioncrew','roster',connectionId,profile],queryFn:async()=>{
+ const q=useQuery({queryKey:['sessioncrew','roster',connectionId,profile,activation,activityScopeNow.generation],queryFn:async()=>{
   const result=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList')
   if(!Array.isArray(result?.profiles)) throw new Error('Invalid profile response')
   const rows=await Promise.all(result.profiles.map(async p=>{
@@ -1862,7 +1836,7 @@ function Rail({storage,rest,preferences,lastQuotes}){
    try {const asset=await bounded(()=>host.request('profiles.get_asset',{name:p.name,asset:'avatar'}),'common.avatar');if(asset?.found&&typeof asset.data==='string'&&/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(asset.data)) avatar=asset.data} catch {}
    return {...p,avatar}
   }))
-  if(host.state.connectionId.get()!==connectionId || host.state.profile.get()!==profile) throw new Error('Connection changed')
+  if(!matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation))throw new LocalizedError('errors.connectionChanged')
   return rows
  },enabled:!!profile,retry:false})
  const profiles=(q.data??[]).filter(p=>typeof p.name==='string').map((p,index)=>{
@@ -1906,16 +1880,11 @@ function Rail({storage,rest,preferences,lastQuotes}){
  const routeStatus=routes.isPending?(routes.fetchStatus==='fetching'?'loading':tr('common.connectionNotReady')):routes.isError?tr('errors.routeLoadFailure',localizeError(errorMessage(routes.error,tr)||tr('errors.unknown'))):''
  const destinations=new Map(profiles.map(p=>{
   if(routeStatus)return [p.name,{owner:null,phase:routeStatus}]
-  try{return [p.name,{owner:{connectionId,name:p.name,route:routeFor(p.name,connectionId,profile,routes.data)},phase:''}]}
+  try{return [p.name,{owner:{connectionId,name:p.name,route:routeFor(p.name,connectionId,routes.data)},phase:''}]}
   catch(e){return [p.name,{owner:null,phase:errorMessage(e,tr)}]}
  }))
- const warmOwners=new Map()
- for(const [name,{owner}] of destinations){
-  if(!owner)continue
-  const supported=typeof owner.route==='string'?name===profile&&typeof host.request==='function':typeof host.requestProfile==='function'
-  if(supported)warmOwners.set(name,owner)
- }
- useRecentPrewarm({connection:connectionId,profile,activation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',rest,selectedRef,botChat:settings.showBotChat===true})
+ const warmOwners=new Map([...destinations].filter(([,d])=>d.owner).map(([name,d])=>[name,d.owner]))
+ useRecentPrewarm({connection:connectionId,profile,activation,generation:activityScopeNow.generation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',selectedRef,botChat:settings.showBotChat===true})
  if(q.isPending) return jsx('p',{children:q.fetchStatus==='idle'?tr('common.connectionNotReady'):tr('settings.loadingProfiles')})
  if(q.isError) return jsxs('div',{children:[jsx('p',{children:tr('settings.profilesUnknown')}),jsx('button',{onClick:()=>q.refetch(),children:tr('common.retry')})]})
  if(!q.data?.length) return jsx('p',{children:tr('settings.noProfiles')})
@@ -1926,12 +1895,12 @@ function Rail({storage,rest,preferences,lastQuotes}){
   const statusDetail=p.statusReason&&(p.statusReason==='onlineUnobserved'?tr('status.onlineUnobserved'):tr('status.railReason.'+p.statusReason))
   const statusDetails=[statusDetail,p.statusReason===office.reason?lastStatus:''].filter(Boolean)
   const activityDetail=activity?activityLabel(activity.observed_active_count,tr):''
-  const isCurrent=()=>selectedRef.current?.key===selectionKey&&selectionEpoch.current===epoch&&host.state.connectionId.get()===connectionId&&host.state.profile.get()===profile
+  const isCurrent=()=>selectedRef.current?.key===selectionKey&&selectionEpoch.current===epoch&&matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation)
   const recentIsCurrent=()=>isCurrent()&&isSelectionScopeCurrent()
   const getLiveOwner=destination=>{
    const live=liveRoutes.current
    if(!isCurrent()||!live||live.connectionId!==connectionId||live.profile!==profile)return null
-   try{const owner={connectionId,name:p.name,route:routeFor(p.name,connectionId,profile,live.data)};return launchDestination(owner)===destination?owner:null}catch{return null}
+   try{const owner={connectionId,name:p.name,route:routeFor(p.name,connectionId,live.data)};return launchDestination(owner)===destination?owner:null}catch{return null}
   }
   const isLaunching=()=>isCurrent()&&launchEpoch.current===epoch
   const beginLaunch=()=>{

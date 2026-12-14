@@ -8,7 +8,7 @@ const dom = new JSDOM('<div id="root"></div>', {url:'https://fixture.invalid'})
 globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const atom = value => ({get:()=>value})
 const sdk = {
-  host:{state:{connectionId:atom(null),profile:atom('fixture')}},
+  host:{state:{connectionId:atom(null),gatewayProfile:atom('fixture')}},
   useValue:a=>a.get(),
   useQuery:()=>({data:[{name:'fixture',display_name:'Core label',ui_meta:{'hermes-bots':{title:'Structured label'}}}]}),
   Popover:p=>React.createElement('section',null,p.children),

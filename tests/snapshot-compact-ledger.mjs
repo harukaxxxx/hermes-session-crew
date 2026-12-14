@@ -11,7 +11,7 @@ const {JSDOM}=require('jsdom'),{useQuery,QueryClient,QueryClientProvider}=requir
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'})
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,IS_REACT_ACT_ENVIRONMENT:true})
 const key='completion-snapshot-v2',atom=v=>({get:()=>v})
-const sdk={host:{state:{connectionId:atom('conn'),profile:atom('default')}},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const sdk={host:{state:{connectionId:atom('conn'),gatewayProfile:atom('default')}},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')+'\nexport {useCompletion}')
 await mod.link(spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})})
 await mod.evaluate()
@@ -29,7 +29,7 @@ async function fixture(t,profiles,seed){
  const storage={get:async k=>{assert.equal(k,key);reads++;return JSON.parse(local.getItem(k))??undefined},set:async(k,v)=>{assert.equal(k,key);writes++;local.setItem(k,JSON.stringify(v))}}
  const rest=async p=>{assert.equal(p,'/completion-snapshot');return structuredClone(snapshot)}
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),root=createRoot(document.getElementById('root'))
- function Probe(){renders++;current=mod.namespace.useCompletion(storage,rest,'conn','default',true,hiddenSources,preferences);return null}
+ function Probe(){renders++;current=mod.namespace.useCompletion(storage,rest,{connection:'conn',profile:'default',epoch:null,generation:0},true,hiddenSources,preferences);return null}
  async function until(fn){for(let i=0;i<150;i++){if(fn())return;await React.act(async()=>{await new Promise(resolve=>setTimeout(resolve,4))})}assert.fail('completion hook did not settle')}
  t.after(async()=>{await React.act(async()=>root.unmount());client.clear()})
  await React.act(async()=>root.render(React.createElement(QueryClientProvider,{client},React.createElement(Probe))))

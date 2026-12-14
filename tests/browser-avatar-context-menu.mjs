@@ -30,7 +30,7 @@ const listCount=()=>page.evaluate(()=>window.listCalls.length)
 const openCount=()=>page.evaluate(()=>window.openCalls?.length??0)
 const expire=owner=>page.evaluate(owner=>{
  const client=window.officeClient
- const query=client.getQueryCache().findAll({queryKey:['sessioncrew','recent']}).find(q=>q.queryKey[6]===owner&&q.state.data)
+ const query=client.getQueryCache().findAll({queryKey:['sessioncrew','recent']}).find(q=>q.queryKey[7]===owner&&q.state.data)
  client.setQueryData(query.queryKey,query.state.data,{updatedAt:Date.now()-10001})
 },owner)
 const waitForList=()=>page.waitForFunction(()=>typeof window.finishList==='function')
@@ -54,7 +54,7 @@ try{
     window.finishRoutes=()=>resolve(window.fixtureProfiles.map(p=>({connectionId:'fixture',mode:'remote',profile:p.name,targetProfile:p.name})))
    })
   }
-  window.fixtureRecentActivity={Aster:{'aster-latest':75},Mika:{old:10,'mika-latest':100,cron:200,live:50}}
+  window.fixtureSessionTimes={Aster:{'aster-latest':75},Mika:{old:10,'mika-latest':100,cron:200,live:50}}
   window.fixtureSessionList=(route,{scope},_timeout,{spawnPriority}={})=>{
    window.listCalls.push([route.profile,scope])
    window.listPriorities.push([route.profile,spawnPriority])
@@ -83,7 +83,7 @@ try{
 
  // Hold the fixture's route query pending before opening the compact menu.
  await page.evaluate(()=>{
-  const query=window.officeClient.getQueryCache().find({queryKey:['sessioncrew','routes','fixture','default',0,1]})
+  const query=window.officeClient.getQueryCache().find({queryKey:['sessioncrew','routes','fixture','default',0,1],exact:false,predicate:q=>q.isActive()})
   const routes=query.state.data
   query.reset()
   window.restoreRoutes=()=>query.setData(routes)
@@ -194,7 +194,7 @@ try{
  await page.evaluate(()=>{
   window.delayList='Mika'
   window.storedOverride={Mika:[{id:'updated',title:'Updated',source:'desktop'},{id:'new-cron',title:'New Cron',source:'cron'}]}
-  window.fixtureRecentActivity.Mika={updated:100,'new-cron':200}
+  window.fixtureSessionTimes.Mika={updated:100,'new-cron':200}
  })
  assert.equal(await listCount(),beforeClick,'an open compact menu does not poll on expiry')
  await latest.press('Enter');await waitForList();await latest.press('Enter')
@@ -230,7 +230,7 @@ try{
  await page.evaluate(()=>{
   window.finishOldActivation=window.finishList;delete window.finishList
   window.storedOverride.Mika=[{id:'activation-2',title:'Activation 2',source:'desktop'}]
-  window.fixtureRecentActivity.Mika={'activation-2':100}
+  window.fixtureSessionTimes.Mika={'activation-2':100}
   window.fixtureSetActivation(2)
  })
  await latestState('Loading latest...',true);await waitForList()
@@ -307,7 +307,7 @@ try{
  await expire('Mika')
  await page.evaluate(()=>{
   window.storedOverride={Mika:[{id:'new-first',title:'New first',source:'desktop'},{id:'cron',title:'Cron',source:'cron'}]}
-  window.fixtureRecentActivity.Mika={'new-first':75,cron:200,live:10}
+  window.fixtureSessionTimes.Mika={'new-first':75,cron:200,live:10}
  })
  await quick();await menu.waitFor();await waitForList()
  await expectOpens(['mika-latest','mika-latest','mika-latest'])

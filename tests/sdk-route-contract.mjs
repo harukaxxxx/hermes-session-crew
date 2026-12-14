@@ -1,4 +1,3 @@
-import {activityResponse} from './recent-activity-fixture.mjs'
 // Plugin contract, not a test of a locally patched gateway's argument shape.
 // Official-host compatibility is a separate, mandatory gate: sdk-upstream-baseline.mjs.
 import {createPopoverFixture} from './popover-fixture.mjs'
@@ -14,14 +13,14 @@ const descriptor={connectionId:'c',mode:'remote',profile:'alpha',targetProfile:'
 const atom=v=>({get:()=>v})
 async function scenario(routes,valid){
  const calls=[],opens=[]
- const host={state:{connectionId:atom('c'),profile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>routes,
+ const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha'),profile:atom('unrelated')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>routes,
   request:async()=>{throw Error('owner routing must not fall back to active gateway')},
-  requestProfile:async(...args)=>{calls.push(args);return args[1]==='session.list'?{sessions:[{id:'x',title:'SDK routed'}]}:{projects:[]}},
+  requestProfile:async(...args)=>{calls.push(args);return args[1]==='session.list'?{scope:args[2].scope,sessions:args[2].scope==='live'?[]:[{id:'x',title:'SDK routed'}]}:{projects:[]}},
   openSession:async(...args)=>opens.push(args)}
  const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
  const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
  await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate()
- let contribution;mod.namespace.default.register({rest:async(path,opts)=>path==='/recent-activity'?activityResponse(opts):Promise.reject(Error('fixture unavailable')),register:c=>contribution=c})
+ let contribution;mod.namespace.default.register({rest:async()=>Promise.reject(Error('fixture unavailable')),register:c=>contribution=c})
  const client=new QueryClient(),root=createRoot(document.getElementById('root'))
  async function until(fn){const end=Date.now()+1500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
  try{
@@ -30,7 +29,7 @@ async function scenario(routes,valid){
   await React.act(async()=>document.querySelector('button').click())
   if(valid){
    await until(()=>document.body.textContent.includes('SDK routed'))
-   assert.deepEqual(calls.find(c=>c[1]==='session.list'),[descriptor,'session.list',{limit:200,scope:'stored'},30000,{spawnPriority:'foreground'}])
+   assert.deepEqual(calls.find(c=>c[1]==='session.list'),[descriptor,'session.list',{limit:200,scope:'stored',picker:true},30000,{spawnPriority:'foreground'}])
    assert.ok(calls.some(c=>c[1]==='projects.tree'))
    for(const call of calls)assert.deepEqual(call[0],descriptor,'complete targetProfile/connection/mode must reach public SDK unchanged')
    await React.act(async()=>document.querySelector('[data-recent-row]').click())

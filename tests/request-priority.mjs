@@ -1,4 +1,3 @@
-import {activityResponse} from './recent-activity-fixture.mjs'
 // Public SDK boundary: UI intent versus SDK scheduled/focus refetch callbacks.
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
@@ -12,7 +11,7 @@ const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'})
 globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
 const route={connectionId:'c',mode:'remote',profile:'alpha',targetProfile:'different-backend'},atom=v=>({get:()=>v})
 let calls=[],queries=new Map(),failList=false,legacy=false,opens=[]
-const host={state:{connectionId:atom('c'),profile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>{throw Error('must not fall back to active owner')},openSession:async(...args)=>opens.push(args),requestProfile:async(...args)=>{
+const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>{throw Error('must not fall back to active owner')},openSession:async(...args)=>opens.push(args),requestProfile:async(...args)=>{
  calls.push(args);const [,method,params]=args
  if(method==='session.list'){
   if(failList)throw Error('fixture unavailable')
@@ -25,7 +24,7 @@ const host={state:{connectionId:atom('c'),profile:atom('alpha')},profiles:{list:
 const sdk={host,useValue:a=>a.get(),useQuery:o=>{queries.set(o.queryKey[1],o);return useQuery(o)},...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
 await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate()
-let contribution;mod.namespace.default.register({rest:async(path,opts)=>path==='/recent-activity'?activityResponse(opts):Promise.reject(Error('fixture unavailable')),register:c=>contribution=c})
+let contribution;mod.namespace.default.register({rest:async()=>Promise.reject(Error('fixture unavailable')),register:c=>contribution=c})
 const client=new QueryClient(),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+1500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 function assertPriority(method,priority){const rows=calls.filter(c=>c[1]===method);assert.ok(rows.length);for(const c of rows){assert.deepEqual(c[0],route);assert.equal(c[4]?.spawnPriority,priority)}}
@@ -38,8 +37,8 @@ try{
  const recent=queries.get('recent');assert.equal(recent.refetchInterval,15000);assert.equal(recent.refetchOnWindowFocus,true)
  calls=[];await recent.queryFn();assertPriority('session.list','background')
  calls=[];await recent.queryFn();assertPriority('session.list','background')
- // Legacy fallback must retain the poll's background priority as well.
- calls=[];legacy=true;await recent.queryFn();assertPriority('session.list','background');assert.equal(calls.filter(c=>c[1]==='session.list').length,2);legacy=false
+ // A rejected scoped request must not be retried unscoped.
+ calls=[];legacy=true;await assert.rejects(recent.queryFn(),/Extra inputs/);assertPriority('session.list','background');assert.equal(calls.filter(c=>c[1]==='session.list').length,1);legacy=false
  failList=true;await React.act(async()=>client.refetchQueries({queryKey:['sessioncrew','recent']}))
  await until(()=>document.body.textContent.includes('fixture unavailable'))
  failList=false;calls=[]
