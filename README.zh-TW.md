@@ -39,7 +39,8 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 - backend 會依已授權的 profile 讀取 Hermes 資料根中的 profile 設定、狀態與工作階段中繼資料，以顯示名稱、狀態和完成提醒。完成快照不讀取對話訊息內容；對話與專案清單則透過 Hermes 的介面取得。最近工作階段使用原生 picker 中繼資料的活動時間排序；該介面也可能回傳預覽與最後回覆，SessionCrew 不顯示、不寫入查詢快取，也不轉送這些文字。
 - 資料夾選擇器從 gateway 的 Hermes 資料根開始，但可以瀏覽該程序有權存取的其他絕對路徑，並在可寫入位置建立資料夾。它會揭露資料夾名稱，不是限定於 Hermes 根目錄的沙箱；不讀取檔案內容、不跟隨 symbolic link。目前僅實作 POSIX 路徑。
 - 顯示設定、短句與完成提醒紀錄保存在目前 client 的插件儲存空間，不會自動跨裝置同步。連線切換或重新載入後會重新建立完成觀察基準，不回補中斷期間的完成。
-- 在 Linux 上，backend 會讀取 `/proc/self/ns/pid`，並可能查詢程序存活狀態與啟動時間，以判斷 lease 狀態；資訊不可用時視為未知。在 POSIX 系統上，`dashboard/waiting_status.py` 的較早探測不可用時，可能以子行程執行 `ps`（`subprocess.run(['ps', '-o', 'state=', '-p', str(pid)], ...)`，採 Python 預設 `shell=False`），盡力檢查 zombie 狀態；此操作不啟動 shell。
+- 狀態觀察需逐一 profile 以 `observe_status` 插件設定開啟（預設關閉）。開啟後，agent 端插件會註冊八個 hook（`pre_llm_call`、`on_session_end`、`on_session_prompt`、`on_session_prompt_settled`、`on_human_input_request`、`on_human_input_resolved`、`subagent_start`、`subagent_stop`），只在該 profile 的 `plugin-data/sessioncrew/status-v1.sqlite3` 記錄 session ID、雜湊後的回合／提示／子代理識別碼、事件種類、結果與時間。不保存提示內容、工具參數、目標、模型輸出或 token。紀錄會自動過期（進行中的事實數分鐘內、完成紀錄最多 7 天）；關閉設定只停止新寫入，不刪除既有紀錄。backend 會讀取所有已發現 profile 的這份紀錄，並搭配 Hermes 公開的唯讀 persistence reader 與 gateway liveness API，不直接查詢 Hermes 自己的資料表。
+- 為判斷等待送達的背景工作，backend 可能讀取 profile 的 `processes.json` 檢查點，並查詢程序存活狀態與啟動時間；資訊不可用時視為未知。
 - 使用專案點子生成功能時，專案名稱會送至所選 profile 的模型；網路與資料處理取決於該 profile 的模型供應商設定。插件不自行讀取憑證、不執行 shell、不另開 HTTP listener、不自我更新，也沒有遙測。Hermes 本身可能按需啟動 profile plugin-host 子行程。
 
 ## 限制
