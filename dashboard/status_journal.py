@@ -1,4 +1,5 @@
-"""Owner-local, payload-free status journal. This module needs only the stdlib."""
+"""Owner-local, payload-free status journal. Only ``config_stamp`` needs a third-party package
+(Hermes' own ruamel.yaml, imported lazily); everything else uses the stdlib."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -139,13 +140,45 @@ def _database(home, *, write, create=True):
             db.close()
 
 
+_CONFIG_LIMIT = 1 << 20
+
+
 def config_stamp(home):
-    """Fingerprint only filesystem metadata, not the profile's config contents."""
+    """Fingerprint only SessionCrew's own switches in the profile config.
+
+    Edits to unrelated settings (model, tools, other plugins) leave the stamp unchanged; enabling or
+    disabling SessionCrew or ``observe_status`` changes it. Unreadable config raises ``OSError``.
+    """
+    path = home / 'config.yaml'
     try:
-        info = _owned(home / 'config.yaml')
+        _owned(path)
     except FileNotFoundError:
         return 'absent'
-    return framed_hash(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    with path.open('rb') as stream:
+        raw = stream.read(_CONFIG_LIMIT + 1)
+    if len(raw) > _CONFIG_LIMIT:
+        raise OSError('config too large')
+    try:
+        from ruamel.yaml import YAML
+        parser = YAML(typ='safe', pure=True)
+        parser.version = (1, 1)
+        data = parser.load(raw.decode('utf-8-sig')) or {}
+    except Exception as exc:
+        raise OSError('config unreadable') from exc
+    plugins = data.get('plugins') if isinstance(data, dict) else None
+    plugins = plugins if isinstance(plugins, dict) else {}
+    listed = plugins.get('enabled')
+    enabled = isinstance(listed, list) and 'sessioncrew' in listed
+    entries = plugins.get('entries')
+    entry = entries.get('sessioncrew') if isinstance(entries, dict) else None
+    observe = None
+    if isinstance(entry, dict):
+        for subtree in ('settings', 'config'):
+            values = entry.get(subtree)
+            if isinstance(values, dict) and 'observe_status' in values:
+                observe = values['observe_status']
+                break
+    return framed_hash('sessioncrew-switches', enabled, observe is True)
 
 
 def _meta(db, home, fingerprint, *, write):

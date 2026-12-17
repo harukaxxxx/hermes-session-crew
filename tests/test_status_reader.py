@@ -282,6 +282,10 @@ def test_empty_lease_coverage_requires_current_opt_in_and_a_gap_free_journal(fle
     assert row['coverage']['turns'] == 'ok' and not row['turns']
     assert rows(fleet)['beta']['coverage']['turns'] == 'unavailable'
 
+    # Unrelated config edits (model, other plugins) keep the journal trusted.
+    config.write_text(config.read_text() + 'model: {default: other-model}\n')
+    assert rows(fleet)['alpha']['coverage']['turns'] == 'ok'
+
     config.write_text(config.read_text().replace('true', 'false'))
     assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'  # No hook or reload needed to distrust it.
     assert not activated(fleet, False).hooks
