@@ -18,4 +18,10 @@ node_modules/
 /tests/sdk-bundle.js
 /tests/original-folder-bundle.js
 /tests/sdk-css/
+
+# Playwright Test pilot harness (tests/playwright/) outputs
+/tests/playwright/node_modules/
+/tests/playwright/test-results/
+/tests/playwright/playwright-report/
+/tests/playwright/blob-report/
 .DS_Store
