@@ -40,7 +40,7 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 - 資料夾選擇器從 gateway 的 Hermes 資料根開始，但可以瀏覽該程序有權存取的其他絕對路徑，並在可寫入位置建立資料夾。它會揭露資料夾名稱，不是限定於 Hermes 根目錄的沙箱；不讀取檔案內容、不跟隨 symbolic link。目前僅實作 POSIX 路徑。
 - 顯示設定、短句與完成提醒紀錄保存在目前 client 的插件儲存空間，不會自動跨裝置同步。連線切換或重新載入後會重新建立完成觀察基準，不回補中斷期間的完成。
 - 狀態觀察需逐一 profile 以 `observe_status` 插件設定開啟（預設關閉）。開啟後，agent 端插件會註冊八個 hook（`pre_llm_call`、`on_session_end`、`on_session_prompt`、`on_session_prompt_settled`、`on_human_input_request`、`on_human_input_resolved`、`subagent_start`、`subagent_stop`），只在該 profile 的 `plugin-data/sessioncrew/status-v1.sqlite3` 記錄 session ID、雜湊後的回合／提示／子代理識別碼、事件種類、結果與時間。不保存提示內容、工具參數、目標、模型輸出或 token。紀錄會自動過期（進行中的證據在數分鐘內過期，完成紀錄最多保留 24 小時）。即使沒有新寫入，讀取時也不會回傳過期的完成紀錄；下次寫入時會移除這些資料。關閉觀察後不再新增狀態事件，既有紀錄仍照原期限保留。backend 讀取已發現 profile 的紀錄，並搭配 Hermes 公開的唯讀 persistence reader 與 gateway liveness API，不直接查詢 Hermes 的資料表。
-- 已開啟觀察的 profile 若有可用的紀錄，且原生即時工作階段與子代理清單的資料齊全，就可以顯示閒置。為確認觀察設定仍然有效，backend 與 hook 會讀取各 profile 的 `config.yaml`，但只使用 `sessioncrew` 是否啟用與 `observe_status` 的值；修改其他設定不影響閒置判定。背景工作資訊不完整不會單獨阻擋閒置；實際觀察到的背景工作仍會顯示為等待。gateway 能推送時，hook 寫入後會傳送不含資料的更新提示；未送達時仍可透過輪詢更新。
+- 已開啟觀察的 profile 若有可用的紀錄，且原生即時工作階段與子代理清單的資料齊全，就可以顯示閒置。原生即時工作階段清單為空時，只有在該 profile 的紀錄可信且完整時才視為閒置，因為 Hermes 會從清單移除未檢視的閒置工作階段。為確認觀察設定仍然有效，backend 與 hook 會讀取各 profile 的 `config.yaml`，但只使用 `sessioncrew` 是否啟用與 `observe_status` 的值；修改其他設定不影響閒置判定。背景工作資訊不完整不會單獨阻擋閒置；實際觀察到的背景工作仍會顯示為等待。gateway 能推送時，hook 寫入後會傳送不含資料的更新提示；未送達時仍可透過輪詢更新。
 - 為判斷等待送達的背景工作，backend 可能讀取 profile 的 `processes.json` 檢查點，並查詢程序存活狀態與啟動時間；資訊不可用時視為未知。
 - 使用專案點子生成功能時，專案名稱會送至所選 profile 的模型；網路與資料處理取決於該 profile 的模型供應商設定。插件不自行讀取憑證、不執行 shell、不另開 HTTP listener、不自我更新，也沒有遙測。Hermes 本身可能按需啟動 profile plugin-host 子行程。
 

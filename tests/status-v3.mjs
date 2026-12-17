@@ -4,6 +4,7 @@ import {act,activeRow,evidence,railFixture,until} from './phase2-rail-fixture.mj
 const names=['alpha','beta','gamma','delta','epsilon']
 let status=names.map(name=>evidence(name)),active=[activeRow('one','working')],failure=null,roster=[],release,pending,holdOwner=false,finishRoster,holdRoster=false,liveFallback=[{id:'one',session_id:'one',source:'cli',running:true}],holdAll=true,inFlight=0,peak=0
 const ownerReleases=[]
+let more={}
 const f=await railFixture({names,status:()=>status,completion:()=>({version:3,source_id:'fixture-fleet',server_epoch:'fixture-server',profiles:[]}),request:(r,m,p)=>{
  if(m==='subagent.roster'){
   if(r.profile==='alpha'&&holdRoster)return new Promise((_,reject)=>{finishRoster=()=>reject(Error('fixture roster unavailable'))})
@@ -16,7 +17,7 @@ const f=await railFixture({names,status:()=>status,completion:()=>({version:3,so
  if(r.profile!=='alpha')return {sessions:[]}
  if(holdOwner)return new Promise(resolve=>{release=()=>resolve({sessions:[activeRow('one','working')]})})
  if(failure)throw failure
- return {sessions:active}
+ return {sessions:active,...more}
 }})
 const state=(name='alpha')=>f.avatar(name)?.dataset.stateName
 const badge=(s,n='alpha')=>f.avatar(n)?.closest('[data-avatar-stack]').querySelector(s)
@@ -46,7 +47,22 @@ try{
  await phase([activeRow('one','idle'),activeRow('two','idle')],'working')
  await until(()=>!badge('[data-avatar-waiting]')&&!f.row('One').querySelector('[data-session-waiting]')&&!f.row('Two').querySelector('[data-session-waiting]'))
  await assign({});await until(()=>state()==='idle');assert.match(f.avatar('alpha').title,/observed/i)
- await phase([],'online_unobserved')
+ // A complete canonical empty feed is idle only while the hook journal is trusted.
+ await phase([],'idle')
+ const timer=()=>badge('[data-idle-minutes]')?.textContent??null,real=Date.now
+ let skew=0
+ const sample=async(ms,dataset_id)=>{skew+=ms;Date.now=()=>real()+skew;await assign({dataset_id});await refresh();await until(()=>state()==='idle')} // flush a render per sample
+ try{
+  await sample(0,'empty-a');await until(()=>state()==='idle'&&timer()==='0h0m')
+  for(let i=0;i<7;i++)await sample(10000,'empty-a') // each step stays inside STATUS_TTL
+  await until(()=>timer()==='0h1m')
+  await sample(10000,'empty-b');await until(()=>state()==='idle'&&timer()==='0h0m')
+ }finally{Date.now=real}
+ await assign({});await refresh();await until(()=>state()==='idle')
+ const ok={gateway:'ok',turns:'ok',prompts:'ok',children:'ok',background:'ok'}
+ for(const turns of ['partial','unavailable']){await assign({coverage:{...ok,turns}});await refresh();await until(()=>state()==='online_unobserved')}
+ await assign({});await refresh();await until(()=>state()==='idle')
+ more={next_cursor:'more'};await phase([],'online_unobserved');more={}
  await phase([activeRow('one','idle','oneshot')],'online_unobserved')
  await phase([activeRow('one','idle'),activeRow('one','idle','other')],'online_unobserved')
  await phase([activeRow('one','idle')],'idle')
@@ -57,6 +73,8 @@ try{
  const call=methods().filter(x=>x.params.include_hidden).at(-1);assert.deepEqual(call.params,{scope:'live',limit:200,include_hidden:true,picker:false})
  const tried=methods().filter(x=>x.method==='session.active_list').length
  liveFallback=[{id:'one',source:'cli',running:false}];await refresh();await until(()=>state()==='online_unobserved');assert.equal(methods().filter(x=>x.method==='session.active_list').length,tried)
+ const fallbackReads=methods().length;liveFallback=[];await refresh();await until(()=>methods().length>fallbackReads)
+ assert.equal(state(),'online_unobserved','an empty non-canonical live list is not idle');liveFallback=[{id:'one',source:'cli',running:false}]
  await assign({hands:[{sid:'one',ttl_ms:6000}]});await until(()=>badge('[data-avatar-waiting]'))
  const clock=Date.now
  try{Date.now=()=>clock()+7000;await until(()=>!badge('[data-avatar-waiting]')&&state()==='online_unobserved')}finally{Date.now=clock}

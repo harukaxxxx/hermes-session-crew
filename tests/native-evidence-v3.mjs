@@ -76,15 +76,15 @@ const update=async(next,focus)=>{
 try{
  await f.mount();await until(()=>ledger('alpha')?.cursor===1)
  assert.equal(avatar('alpha','[data-completion-badge]'),null,'real historical journal is baseline')
- assert.notEqual(state('alpha'),'idle','an empty native live feed is not idle')
+ await until(()=>state('alpha')==='idle') // empty canonical live feed + trusted native journal
  await update(1,'alpha');await until(()=>state('alpha')==='working'&&avatar('alpha','[data-child-shadow]'))
  assert.equal(avatar('alpha','[data-running-count]'),null,'queued child is not a foreground turn')
- assert.equal(state('beta'),'online_unobserved','equal session IDs from another owner do not join')
+ assert.equal(state('beta'),'idle','equal session IDs from another owner do not join')
  await update(2,'alpha');await until(()=>avatar('alpha','[data-avatar-waiting]')&&avatar('alpha','[data-running-count]')?.textContent==='x2')
  assert.equal(state('alpha'),'working','a waiting turn does not replace other working groups')
  await update(3,'beta');await until(()=>ledger('alpha')?.cursor===3&&ledger('beta')?.cursor===1&&avatar('alpha','[data-completion-badge]')&&avatar('beta','[data-completion-badge]'))
  assert.equal(avatar('alpha','[data-child-shadow]'),null);assert.equal(avatar('alpha','[data-avatar-waiting]'),null)
- assert.equal(state('alpha'),'online_unobserved');assert.equal(ledger('alpha').unread.length,1,'one-shot and failed turns cannot add dots')
+ assert.equal(state('alpha'),'idle');assert.equal(ledger('alpha').unread.length,1,'one-shot and failed turns cannot add dots')
  await update(4,'default');assert.ok(avatar('alpha','[data-completion-badge]'));assert.ok(avatar('beta','[data-completion-badge]'))
  assert.ok(!f.restCalls.includes('/row-owners'))
  console.log('PASS guarded native hooks → disposable Hermes stores/FastAPI → mounted rail, named/default fleet identity, xN/hand/child transitions and completion')

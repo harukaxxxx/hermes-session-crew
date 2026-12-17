@@ -1645,6 +1645,7 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push
  const protocol=confirmedV3?3:statusHistory.protocol??(Array.isArray(q.data)&&q.data.length?1:reason==='pending'?0:null)
  return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
 }
+const EMPTY_IDLE='\u0000empty'
 // Owner-scoped evidence in, one projection out. Covered A rows override overlapping
 // journal facts: v3 has remaining TTL, not an event age that can prove a later open.
 function projectEvidence(sample,row,previous,now,unread,statusTTL){
@@ -1703,9 +1704,15 @@ function projectEvidence(sample,row,previous,now,unread,statusTTL){
  for(const sid of background)if(!states[sid])states[sid]='background'
  const availUntil=Math.min((row?.started??0)+statusTTL,activityExpiry(live),activityExpiry(roster))
  const waiting=hands.size>0,active=working.size>0||starting.size>0
- const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&idle.size>0&&live?.canonical&&live.complete&&roster?.complete&&statusSources.every(k=>k==='background'||row?.coverage[k]==='ok')
+ // Core retires unviewed idle sessions (and answers [] while retiring), so a
+ // complete canonical empty feed is idle only when the hook journal coverage is ok.
+ const journalTrusted=statusSources.every(k=>k==='background'||row?.coverage[k]==='ok')
+ const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&(idle.size>0||rpc.size===0&&journalTrusted)&&live?.canonical&&live.complete&&roster?.complete&&journalTrusted
  const dataset=row&&JSON.stringify([row.source_id,row.server_epoch,row.dataset_id])
- const idleSince=scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&[...idle].some(x=>previous.idle.has(x))?previous.idleSince:now/1000):null
+ // An empty-feed idle sample carries a sentinel identity. Continuity holds on any
+ // overlap or when either side is empty-anchored; dataset/TTL changes still reset.
+ if(scopedIdle&&idle.size===0)idle.add(EMPTY_IDLE)
+ const idleSince=scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&(idle.has(EMPTY_IDLE)||previous.idle.has(EMPTY_IDLE)||[...idle].some(x=>previous.idle.has(x)))?previous.idleSince:now/1000):null
  const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
  const observedOnline=rpc.size>0||row?.coverage.gateway==='ok'&&row.online===true
  const status=active?'working':waiting||background.length?'waiting':scopedIdle?'idle':observedOnline?'online_unobserved':!childCount&&row?.coverage.gateway==='ok'&&row.online===false?'offline':'unknown'
