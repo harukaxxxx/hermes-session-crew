@@ -1565,6 +1565,8 @@ function normalizeStatusEvidence(row,started){
   return result
  }
  return {evidence_version:3,profile:row.profile,source_id:row.source_id,server_epoch:row.server_epoch,dataset_id:row.dataset_id,started,online:row.online,state:row.state,coverage,
+  // null: the journal has no activity in its 24 h window; undefined: backend predates the field or sent junk.
+  last_activity_ms:row.last_activity_ms===null?null:sequence(row.last_activity_ms)?row.last_activity_ms:undefined,
   turns:facts('turns','turns',x=>wireId(x?.sid)&&wireId(x.group)&&['working','starting'].includes(x.phase)?{sid:x.sid,group:x.group,phase:x.phase}:null,120000),
   hands:facts('hands','prompts',x=>wireId(x?.sid)?{sid:x.sid}:null,300000),
   children:facts('children','children',x=>wireId(x?.parent_sid)&&wireId(x.child_sid)&&wireId(x.subagent_hash)&&['working','running','starting','queued','recent'].includes(x.phase)?{sid:x.child_sid,parent:x.parent_sid,phase:x.phase}:null,300000),
@@ -1712,7 +1714,11 @@ function projectEvidence(sample,row,previous,now,unread,statusTTL){
  // An empty-feed idle sample carries a sentinel identity. Continuity holds on any
  // overlap or when either side is empty-anchored; dataset/TTL changes still reset.
  if(scopedIdle&&idle.size===0)idle.add(EMPTY_IDLE)
- const idleSince=scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&(idle.has(EMPTY_IDLE)||previous.idle.has(EMPTY_IDLE)||[...idle].some(x=>previous.idle.has(x)))?previous.idleSince:now/1000):null
+ // The journal's last activity is the real end of work; it survives hidden windows and reloads.
+ // A trusted journal with no activity in its 24 h window: idle for over a day (rendered ">24h").
+ // Anchor at 25 h so a render clock slightly behind `now` still lands past the 24 h threshold.
+ const journalIdle=!scopedIdle?null:row?.last_activity_ms===null?(now-90000000)/1000:sequence(row?.last_activity_ms)&&row.last_activity_ms>0&&row.last_activity_ms<=now?row.last_activity_ms/1000:null
+ const idleSince=journalIdle??(scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&(idle.has(EMPTY_IDLE)||previous.idle.has(EMPTY_IDLE)||[...idle].some(x=>previous.idle.has(x)))?previous.idleSince:now/1000):null)
  const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
  const observedOnline=rpc.size>0||row?.coverage.gateway==='ok'&&row.online===true
  const status=active?'working':waiting||background.length?'waiting':scopedIdle?'idle':observedOnline?'online_unobserved':!childCount&&row?.coverage.gateway==='ok'&&row.online===false?'offline':'unknown'
@@ -2144,7 +2150,8 @@ export function AvatarLayers({avatar,name,color,avatarRef,unread,waiting=false,o
  const seenChildren=new Set(),children=childMetadata?.children?.filter(x=>{if(!['queued','recent'].includes(x.kind)||seenChildren.has(x.id))return false;seenChildren.add(x.id);return true})||[]
  const shadowColor=i=>i<extraRunning?statusColor.working:children[i-extraRunning]?.leased?statusColor.working:children[i-extraRunning]?.kind==='queued'?statusColor.waiting:statusColor.unknown
  const face=(ref,index=0)=>{const shadow=index>0,props={ref,'data-avatar':shadow?undefined:true,'data-child-shadow':shadow||undefined,className:'profile-rail-avatar',style:{...s.avatar,boxSizing:'border-box',border:0,outline:shadow||offline?'none':'2px solid '+color,position:'absolute',left:0,top:0,zIndex:shadow?-index:1,filter:offline?'grayscale(1)':undefined,pointerEvents:avatar?'none':undefined},...(avatar?{src:avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})};return jsx(avatar?'img':'span',props,index)}
- const minutes=attentionMinutes??idleMinutes,label=minutes===null?null:Math.floor(minutes/60)+'h'+minutes%60+'m'
+ // Idle origins come from a 24 h journal, so idle beyond that is shown as ">24h", not an exact count.
+ const minutes=attentionMinutes??idleMinutes,label=minutes===null?null:attentionMinutes===null&&minutes>=1440?'>24h':Math.floor(minutes/60)+'h'+minutes%60+'m'
  return jsx('span',{ref:box,style:{display:'block',width:'100%',height:37},children:jsxs('span',{'data-avatar-stack':true,style:{position:'relative',display:'block',margin:'0 auto',left:developerMode&&waiting&&width?Math.min(0,(width+Math.min(natural,available))/2-44):undefined,width:Math.min(natural,available),height:37},children:[jsx('span',{style:{position:'absolute',inset:0,overflow:'hidden',zIndex:0},children:Array.from({length:visible},(_,i)=>jsxs('span',{style:{position:'absolute',left:(i+1)*6,top:1.5,width:34,height:34,zIndex:-(i+1),opacity:Math.max(0,1-(i+1)/7),pointerEvents:'none'},children:[face(null,i+1),jsx('span',{'data-child-outline':true,'aria-hidden':true,style:{position:'absolute',left:0,top:0,width:34,height:34,borderRadius:'22%',boxShadow:'inset 0 0 0 1px '+shadowColor(i),zIndex:-(i+1),pointerEvents:'none'}})]},i))}),jsx(PopoverTrigger,{asChild:true,children:jsx('button',{...triggerProps,ref:avatarRef,type:'button',className:'profile-rail-hit',style:{...s.hit,position:'absolute',left:0,top:1.5,width:34,height:34,zIndex:1},children:face(null)})}),offline?jsx('span',{'data-avatar-outline':true,'aria-hidden':true,style:{position:'absolute',left:0,top:1.5,width:34,height:34,borderRadius:'22%',outline:'2px solid '+color,zIndex:2,pointerEvents:'none'}}):null,waiting||unread?jsx('span',{'data-completion-badge':unread&&!waiting||undefined,'data-avatar-waiting':waiting||undefined,'aria-hidden':true,style:{position:'absolute',left:26,top:-5,zIndex:3,pointerEvents:'none',...(waiting?{fontSize:14,lineHeight:1}:{...unreadCircle,left:28,top:-3})},children:waiting?'✋':undefined}):null,label!==null?jsx('span',{[attentionMinutes===null?'data-idle-minutes':'data-elapsed-minutes']:true,'aria-hidden':true,style:{position:'absolute',left:17,top:38,transform:'translateX(-50%)',zIndex:4,color:'#fff',fontSize:label.length>=10?5.5:label.length>=9?6:label.length>=8?7:label.length>=6?8:10,fontWeight:700,lineHeight:1,whiteSpace:'nowrap',textShadow:'-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000',pointerEvents:'none'},children:label}):null,Number.isSafeInteger(runningCount)&&runningCount>=2?jsx('span',{'data-running-count':true,title:activityLabel(runningCount,tr),'aria-hidden':true,style:{position:'absolute',left:26,bottom:0,zIndex:3,borderRadius:'50%',minWidth:17,height:17,lineHeight:'17px',textAlign:'center',fontSize:9,color:'var(--ui-text-primary)',background:'var(--ui-bg-elevated)',border:'1px solid var(--ui-stroke-secondary)',pointerEvents:'none'},children:'x'+runningCount}):null]})})
 }
 // Fixed legacy set: future supported adapters must remain visible after migration.
@@ -2341,6 +2348,7 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
   }
   const aRank=order(a),rank=aRank-order(b);if(rank)return rank
   const attention=p=>p.waiting?0:p.unread?1:2,attentionRank=attention(a)-attention(b);if(attentionRank)return attentionRank
+  // Reading a profile's unread completion counts as recent attention: it moves up like newly idle.
   if(aRank===statusOrder.idle){const when=p=>Math.max(p.idleSince||0,completion.clearedAt(p.name)||0),x=when(a),y=when(b);if(x!==y)return y-x}
   return a.index-b.index
  })

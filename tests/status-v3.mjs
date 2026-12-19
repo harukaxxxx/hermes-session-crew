@@ -57,6 +57,29 @@ try{
   for(let i=0;i<7;i++)await sample(10000,'empty-a') // each step stays inside STATUS_TTL
   await until(()=>timer()==='0h1m')
   await sample(10000,'empty-b');await until(()=>state()==='idle'&&timer()==='0h0m')
+  // The journal's last activity is the idle origin; it survives evidence expiry (hidden window/reload).
+  const ago=Date.now()-2*3600000
+  const journalSample=async(ms,fields)=>{skew+=ms;Date.now=()=>real()+skew;await assign(fields);await refresh();await until(()=>state()==='idle')}
+  await journalSample(0,{dataset_id:'journal-origin',last_activity_ms:ago});await until(()=>timer()==='2h0m')
+  skew+=21000;Date.now=()=>real()+skew;await f.refresh('status');await until(()=>state()==='online_unobserved'&&timer()===null)
+  await journalSample(0,{dataset_id:'journal-origin',last_activity_ms:ago});await until(()=>timer()==='2h0m')
+  await journalSample(0,{dataset_id:'journal-reload',last_activity_ms:ago});await until(()=>timer()==='2h0m') // a new dataset (reload) still uses the journal origin
+  for(const [i,bad] of [Date.now()+60000,-5,1.5,'1000',Number.MAX_SAFE_INTEGER+2,0].entries()){
+   await journalSample(0,{dataset_id:'journal-bad-'+i,last_activity_ms:bad});await until(()=>timer()==='0h0m')
+  }
+  // A trusted journal with no activity in 24 h shows ">24h", also after evidence expiry; a real origin past 24 h too.
+  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()==='>24h')
+  skew+=21000;Date.now=()=>real()+skew;await f.refresh('status');await until(()=>state()==='online_unobserved'&&timer()===null)
+  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()==='>24h')
+  await journalSample(0,{dataset_id:'journal-old',last_activity_ms:Date.now()-25*3600000});await until(()=>timer()==='>24h')
+  // Idle order follows the journal origin (the shown timer): newer idle above older, ">24h" last.
+  status[2]=evidence('gamma',{last_activity_ms:Date.now()-30*60000});status[3]=evidence('delta',{last_activity_ms:null})
+  await journalSample(0,{dataset_id:'journal-order',last_activity_ms:ago})
+  const rail=()=>[...document.querySelectorAll('.profile-rail-hit')].map(x=>x.getAttribute('aria-label').split(' · ')[0].toLowerCase())
+  await until(()=>{const o=rail();return ['alpha','gamma','delta'].every(n=>state(n)==='idle')&&o.indexOf('gamma')<o.indexOf('alpha')&&o.indexOf('alpha')<o.indexOf('delta')})
+  status[2]=evidence('gamma');status[3]=evidence('delta')
+  await assign({dataset_id:'journal-origin',last_activity_ms:ago,turns:[{sid:'one',group:'one',phase:'working',ttl_ms:120000}]})
+  await until(()=>state()==='working'&&timer()===null)
  }finally{Date.now=real}
  await assign({});await refresh();await until(()=>state()==='idle')
  const ok={gateway:'ok',turns:'ok',prompts:'ok',children:'ok',background:'ok'}

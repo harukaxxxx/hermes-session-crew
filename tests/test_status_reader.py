@@ -298,6 +298,34 @@ def test_empty_lease_coverage_requires_current_opt_in_and_a_gap_free_journal(fle
     assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'
 
 
+def test_last_activity_is_the_latest_retained_journal_time_and_read_only(fleet, monkeypatch):
+    now = [time.time_ns()]
+    monkeypatch.setattr(time, 'time_ns', lambda: now[0])
+    def ms():
+        return now[0] // 1_000_000
+    def advance(step):
+        now[0] += step * 1_000_000
+    sample = rows(fleet)
+    assert sample['alpha']['last_activity_ms'] is None and sample['beta']['last_activity_ms'] is None  # Absent journal.
+    ctx = activated(fleet)
+    assert rows(fleet)['alpha']['last_activity_ms'] is None  # Empty journal.
+    ctx.turn('same', 'work')
+    assert rows(fleet)['alpha']['last_activity_ms'] == ms()
+    advance(5000)
+    ctx.end('same', 'work')
+    ended = ms()
+    advance(7_200_000)
+    row = rows(fleet)['alpha']
+    assert row['state'] != 'working' and row['last_activity_ms'] == ended and type(row['last_activity_ms']) is int
+    path = fleet.a / 'plugin-data/sessioncrew/status-v1.sqlite3'
+    before = (path.read_bytes(), path.stat().st_mtime_ns, sorted(p.name for p in path.parent.iterdir()))
+    for _ in range(3):
+        assert rows(fleet)['alpha']['last_activity_ms'] == ended
+    assert (path.read_bytes(), path.stat().st_mtime_ns, sorted(p.name for p in path.parent.iterdir())) == before
+    advance(fleet.api._status.journal.DAY_MS)
+    assert rows(fleet)['alpha']['last_activity_ms'] is None  # Nothing retained in the last 24 h.
+
+
 def test_status_push_only_after_commit_and_coalesces_across_observers(fleet, monkeypatch):
     from hermes_cli import plugin_events
 

@@ -275,9 +275,16 @@ def _live(j, store, lookup, now, started):
             children[:_MAX_LIVE], {k: 'partial' if k in partial else 'ok' for k in ('turns', 'prompts', 'children')})
 
 
+def _last_activity(j, now):
+    """Latest recorded activity in the retained journal snapshot, or ``None``."""
+    times = [row['last_ms'] for row in j.facts] + [row['terminal_ms'] for row in j.ends]
+    times = [value for value in times if type(value) is int and 0 < value <= now + journal.SKEW_MS]
+    return max(times, default=None)
+
+
 def status_row(name, home, source_id, server_epoch, now):
     online, gateway_coverage = _gateway(home)
-    dataset = None
+    dataset = last_activity = None
     turns, hands, children, parents, sources = [], [], [], [], []
     coverage = dict.fromkeys(('turns', 'prompts', 'children', 'background'), 'unavailable')
     coverage['gateway'] = gateway_coverage
@@ -290,12 +297,13 @@ def status_row(name, home, source_id, server_epoch, now):
                 turns, hands, children, observed = _live(journal_view, store, lookup, now, _STARTED_MS)
                 coverage.update(observed)
                 dataset = journal_view.meta['dataset_id']
+                last_activity = _last_activity(journal_view, now)
                 children_seen = _child_ids(journal_view.facts)
             parents, sources, coverage['background'] = waiting.read_waiting(
                 home, store, lambda sid: journal.good_id(sid) and sid not in children_seen
                 and lookup.foreground(sid), now / 1000)
     except Exception:
-        dataset = None
+        dataset = last_activity = None
         turns, hands, children, parents, sources = [], [], [], [], []
         coverage.update(dict.fromkeys(('turns', 'prompts', 'children', 'background'), 'unavailable'))
     busy = bool(turns)
@@ -306,7 +314,7 @@ def status_row(name, home, source_id, server_epoch, now):
             'status_observation': None, 'shared_gateway_observation': None, 'oneshot_activity': None,
             'updated_at': None, 'waiting': bool(parents), 'waiting_count': len(parents), 'waiting_sources': sources,
             **read_profile_meta(home), 'evidence_version': 3, 'source_id': source_id, 'server_epoch': server_epoch,
-            'dataset_id': dataset, 'as_of_ms': now, 'coverage': coverage, 'turns': turns, 'hands': hands,
+            'dataset_id': dataset, 'last_activity_ms': last_activity, 'as_of_ms': now, 'coverage': coverage, 'turns': turns, 'hands': hands,
             'children': children, 'background_parents': parents}
 
 
