@@ -1648,6 +1648,8 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push
  return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
 }
 const EMPTY_IDLE='\u0000empty'
+// Idle origin (epoch seconds) for a trusted journal with no activity in 24 h: shown as ">24h".
+const STALE_JOURNAL_IDLE_SINCE=1
 // Owner-scoped evidence in, one projection out. Covered A rows override overlapping
 // journal facts: v3 has remaining TTL, not an event age that can prove a later open.
 function projectEvidence(sample,row,previous,now,unread,statusTTL){
@@ -1716,8 +1718,9 @@ function projectEvidence(sample,row,previous,now,unread,statusTTL){
  if(scopedIdle&&idle.size===0)idle.add(EMPTY_IDLE)
  // The journal's last activity is the real end of work; it survives hidden windows and reloads.
  // A trusted journal with no activity in its 24 h window: idle for over a day (rendered ">24h").
- // Anchor at 25 h so a render clock slightly behind `now` still lands past the 24 h threshold.
- const journalIdle=!scopedIdle?null:row?.last_activity_ms===null?(now-90000000)/1000:sequence(row?.last_activity_ms)&&row.last_activity_ms>0&&row.last_activity_ms<=now?row.last_activity_ms/1000:null
+ // A fixed origin, not `now`-relative: each profile is projected at its own Date.now(), so a
+ // relative anchor reordered every ">24h" profile on every render. Ties keep roster order.
+ const journalIdle=!scopedIdle?null:row?.last_activity_ms===null?STALE_JOURNAL_IDLE_SINCE:sequence(row?.last_activity_ms)&&row.last_activity_ms>0&&row.last_activity_ms<=now?row.last_activity_ms/1000:null
  const idleSince=journalIdle??(scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&(idle.has(EMPTY_IDLE)||previous.idle.has(EMPTY_IDLE)||[...idle].some(x=>previous.idle.has(x)))?previous.idleSince:now/1000):null)
  const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
  const observedOnline=rpc.size>0||row?.coverage.gateway==='ok'&&row.online===true

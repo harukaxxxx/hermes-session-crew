@@ -77,7 +77,17 @@ try{
   await journalSample(0,{dataset_id:'journal-order',last_activity_ms:ago})
   const rail=()=>[...document.querySelectorAll('.profile-rail-hit')].map(x=>x.getAttribute('aria-label').split(' · ')[0].toLowerCase())
   await until(()=>{const o=rail();return ['alpha','gamma','delta'].every(n=>state(n)==='idle')&&o.indexOf('gamma')<o.indexOf('alpha')&&o.indexOf('alpha')<o.indexOf('delta')})
-  status[2]=evidence('gamma');status[3]=evidence('delta')
+  // Several ">24h" profiles share one fixed origin: roster order, never reshuffled by render timing.
+  status[2]=evidence('gamma',{last_activity_ms:null});status[4]=evidence('epsilon',{last_activity_ms:null})
+  await journalSample(0,{dataset_id:'journal-stale',last_activity_ms:null})
+  await until(()=>['alpha','gamma','delta','epsilon'].every(n=>state(n)==='idle'))
+  for(let i=0;i<40;i++){
+   const o=rail(),stale=o.filter(n=>['alpha','gamma','delta','epsilon'].includes(n))
+   assert.deepEqual(stale,['alpha','gamma','delta','epsilon'],'stale idle order must follow the roster on every render')
+   const ticks=Date.now();while(Date.now()===ticks){}
+   await f.refresh('status');await act(async()=>{await new Promise(r=>setTimeout(r,5))})
+  }
+  status[2]=evidence('gamma');status[3]=evidence('delta');status[4]=evidence('epsilon')
   await assign({dataset_id:'journal-origin',last_activity_ms:ago,turns:[{sid:'one',group:'one',phase:'working',ttl_ms:120000}]})
   await until(()=>state()==='working'&&timer()===null)
  }finally{Date.now=real}
