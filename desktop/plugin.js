@@ -2413,5 +2413,14 @@ export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register
  const subscribeStatus=typeof ctx.onEvent==='function'?ctx.onEvent.bind(ctx):typeof host.onEvent==='function'?host.onEvent.bind(host):null
  const preferences=createPreferences(ctx.storage),lastQuotes=new Map()
  ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})})
- ctx.register({id:'rail',area:'panes',title:'SessionCrew',data:{placement:'left',dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px'},render:()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribeStatus})})})})
+ // ⌘B folds everything left of the main column, and only placement 'main' is exempt; but 'main' also accepts
+ // dragged sessions. So the rail is 'main' only while the native list is off screen, and 'left' otherwise.
+ // As a lone main pane it would gain a tab strip and answer ⌘W (which disables the plugin): veto both.
+ // `order` keeps the workspace first (the host anchors adoption on the first main pane), and one `render`
+ // reference keeps the rail mounted across re-registration.
+ const renderRail=()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribeStatus})})})
+ const registerRail=placement=>ctx.register({id:'rail',area:'panes',title:'SessionCrew',order:1000,data:{placement,headerVeto:true,uncloseable:true,dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px',maxWidth:'80px'},render:renderRail})
+ const nativeList=typeof host.paneVisibility==='function'?host.paneVisibility('sessions'):null
+ registerRail(nativeList?.get()?'left':'main')
+ if(nativeList){let shown=nativeList.get();const stop=nativeList.subscribe(()=>{const next=nativeList.get();if(next===shown)return;shown=next;registerRail(next?'left':'main')});ctx.onDispose?.(stop)}
 }}

@@ -41,6 +41,15 @@ const rest=async(path,opts)=>{
 }
 const storage=new Map([['display-settings-v1',settings]])
 mod.namespace.default.register({rest,storage:{get:async k=>storage.get(k),set:async(k,v)=>storage.set(k,structuredClone(v))},register:c=>contribution=c})
+// Hosts without paneVisibility keep the rail on 'main', the only role ⌘B does not fold.
+{const {placement,headerVeto,uncloseable,dock}=contribution.data;assert.deepEqual({placement,headerVeto,uncloseable,dock},{placement:'main',headerVeto:true,uncloseable:true,dock:{pane:'workspace',pos:'left'}});assert.ok(contribution.order>0)}
+// With it, the rail is 'left' (refuses dragged sessions) while the native list shows and 'main' while it is hidden.
+{const list=atom(true),seen=[],stops=[],asked=[];host.paneVisibility=id=>{asked.push(id);return list}
+ mod.namespace.default.register({storage:{get:async()=>null,set:async()=>{}},register:c=>seen.push(c),onDispose:f=>stops.push(f)});delete host.paneVisibility
+ list.set(false);list.set(false);list.set(true)
+ assert.deepEqual(asked,['sessions']);assert.deepEqual(seen.map(c=>c.data.placement),['left','main','left'])
+ assert.equal(new Set(seen.map(c=>c.render)).size,1,'one render reference keeps the rail mounted')
+ stops.forEach(f=>f());list.set(false);assert.equal(seen.length,3,'unload stops following the native list')}
 const client=new QueryClient(),root=createRoot(document.getElementById('root'))
 const cache=key=>client.getQueryCache().findAll({queryKey:['sessioncrew',key]})
 const rowTitles=()=>[...document.querySelectorAll('[data-recent-row] strong')].map(x=>x.textContent)
