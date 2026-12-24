@@ -39,13 +39,13 @@ jobs:
           path: plugin
           persist-credentials: false
 
-      # Snapshot of upstream main with the catalog validator and PM bootstrap.
+      # Pinned stable release; must satisfy requires_hermes in plugin.yaml.
       # Full history and tags let Hermes resolve its version as in catalog CI.
       - name: Check out Hermes
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           repository: NousResearch/hermes-agent
-          ref: 6905478e5df01c2171f225e4eb40aa20fd6a9bd9
+          ref: a6a705983d77be85fa50121eb5f7768f4f6c321d # v1.0.8
           path: hermes
           fetch-depth: 0
           persist-credentials: false
