@@ -245,7 +245,7 @@ def test_children_and_failed_or_unmatched_turns_do_not_complete(fleet):
     children = {r['child_sid']: r for r in rows(fleet)['alpha']['children']}
     assert children['child']['phase'] == 'working'
     assert children['nested']['parent_sid'] == 'child' and children['nested']['phase'] == 'starting'
-    ctx('subagent_stop', parent_session_id='same', parent_turn_id='wrong-parent', child_session_id='child')
+    ctx('subagent_stop', parent_session_id='sibling', parent_turn_id='parent', child_session_id='child')
     assert len(rows(fleet)['alpha']['children']) == 2
     ctx('subagent_stop', parent_session_id='same', parent_turn_id='parent', child_session_id='child')
     assert not rows(fleet)['alpha']['children']

@@ -170,9 +170,24 @@ def _child_ids(facts):
     return {row['child'] for row in facts if row['kind'] == 'edge' and row['state'] != 'unmatched'}
 
 
+def _unfinished(facts):
+    """Drop started children whose stop Hermes stamped with a later parent turn.
+
+    ``subagent_stop`` carries the parent's turn at finish time, so a background child that outlives
+    its dispatching turn leaves an open start and an unmatched stop for the same run.
+    """
+    stops = {}
+    for row in facts:
+        if row['kind'] == 'edge' and row['state'] == 'unmatched':
+            run = row['epoch'], row['parent'], row['child']
+            stops[run] = max(stops.get(run, 0), row['first_ms'])
+    return [row for row in facts if row['kind'] != 'edge' or row['state'] != 'open'
+            or row['first_ms'] > stops.get((row['epoch'], row['parent'], row['child']), 0)]
+
+
 def _live(j, store, lookup, now, started):
-    facts = j.facts
-    known_children = _child_ids(facts)
+    known_children = _child_ids(j.facts)
+    facts = _unfinished(j.facts)
     leases = _leases(store)
     canonical, last_turn, hands = {}, {}, {}
     turns, child_turns, children, valid_leases = {}, {}, [], set()
