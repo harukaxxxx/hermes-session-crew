@@ -21,7 +21,7 @@ SessionCrew is a Hermes Desktop plugin that lets you view sessions from differen
 
 ## Installation and requirements
 
-SessionCrew includes a Desktop interface and its own Python backend; both are required. The backend needs the dependency `ruamel.yaml`, listed in [`plugin.yaml`](plugin.yaml), and a Hermes environment that provides the required public plugin APIs. SessionCrew requires Hermes 1.0.4 or newer (`requires_hermes: >=1.0.4`); controlled compatibility and owner-routing tests do not establish live routing acceptance. Catalog admission remains subject to official CI and maintainer review.
+SessionCrew includes a Desktop interface and its own Python backend; both are required. The backend needs the dependency `ruamel.yaml`, listed in [`plugin.yaml`](plugin.yaml), and a Hermes environment that provides the required public plugin APIs. SessionCrew requires Hermes 1.0.8 or newer (`requires_hermes: >=1.0.8`); controlled compatibility and owner-routing tests do not establish live routing acceptance. Catalog admission remains subject to official CI and maintainer review.
 
 The plugin ID is `sessioncrew`. Follow the [Hermes plugin installation instructions](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins) to review and install the plugin package in this repository. After installation, enable the SessionCrew interface under Desktop **Capabilities → Plugins**, and enable the plugin's backend separately for each profile that needs to provide data. Enabling the interface alone does not provide backend data.
 
