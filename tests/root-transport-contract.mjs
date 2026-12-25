@@ -23,14 +23,15 @@ const helpers = [
   extract('export function connectionScoped()', '\n// Whether the window'),
   extract('export function hermesApi<T>(', '\n// ── Capability scope')
 ].join('\n')
-const helperCode = (await transform(`const $apiRequestScope = globalThis.__railScope;\n${helpers}`, { loader: 'ts', format: 'esm' })).code
+import { localRestPrelude } from './rest-v1-fixture.mjs'
+const helperCode = (await transform(`const $apiRequestScope = globalThis.__railScope;\n${localRestPrelude(client)}\n${helpers}`, { loader: 'ts', format: 'esm' })).code
 globalThis.__railScope = { get: () => ({ profile: activeProfile, connectionId: activeConnection }) }
 globalThis.window = { hermesDesktop: { api: async req => { calls.push(req); return {} } } }
 const helperModule = new SourceTextModule(helperCode)
 await helperModule.link(() => { throw Error('unexpected helper import') })
 await helperModule.evaluate()
 const imports = {
-  '@hermes/shared': { isStableOpen: () => true, reconnectBackoffDelayMs: () => 0 },
+  '@hermes/shared': { isStableOpen: () => true, pluginSocketPathFor: () => { throw Error('unexpected socket request') }, reconnectBackoffDelayMs: () => 0 },
   '@/lib/host-capabilities': { hostHas: () => false },
   '@/lib/with-timeout': { RECONNECT_ATTEMPT_TIMEOUT_MS: 30000, withTimeout: x => x },
   './client': {
@@ -59,4 +60,8 @@ activeProfile = 'default'
 await pluginRest('sessioncrew', '/completion-snapshot', { method: 'GET' })
 assert.deepEqual(calls.map(x => [x.connectionId, x.profile]), [['source-a','default'],['source-a','worker'],['source-b','default']])
 assert.ok(calls.every(x => x.path === '/api/plugins/sessioncrew/completion-snapshot'))
-console.log('PASS actual pluginRest forwards active profile and connection; extra selector options ignored')
+mod.namespace.setPluginRequestOwner({get:()=>({profile:'focused-other',connectionId:'source-a'})})
+await pluginRest('sessioncrew', '/completion-snapshot', { method: 'GET' })
+assert.deepEqual([calls[3].connectionId,calls[3].profile],['source-a','focused-other'])
+assert.ok(calls.every(x=>x.body===undefined))
+console.log('PASS actual v1 pluginRest addresses the focused owner when present; fleet GETs have no body selector')

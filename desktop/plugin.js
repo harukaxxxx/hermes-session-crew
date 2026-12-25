@@ -86,6 +86,7 @@ const messages = {
     },
     settings: {
       cronHelp: "Cron is identified only by session source; sessions without a source remain visible.",
+      botChatHelp: "Shows each profile's Bot Chat in recent sessions and unread dots. Group chat internals stay hidden.",
       recentSessionCount: "Recent sessions",
       messagingHelp: "Choose which messaging sessions appear in bubbles and unread dots. Unknown sources remain visible; unread records are preserved.",
       platforms: "Messaging platforms",
@@ -105,6 +106,7 @@ const messages = {
       loadingProfiles: "Loading profiles…",
       hideOffline: "Hide offline profiles",
       showCron: "Show Cron sessions",
+      showBotChat: "Show Bot Chat",
       developerMode: "Developer mode", developerHelp: "Show elapsed time on profile avatars when idle, an input wait, or a completion has been observed.",
 
       profilesUnknown: "Profiles unavailable · state unknown",
@@ -130,6 +132,7 @@ const messages = {
       onlineUnobserved: "online",
       historicalIdle: "Elapsed since last confirmed idle; current activity unknown",
       observedIdle: "Elapsed since work was observed to end; other activity may be unknown",
+      observedSessionIdle: "Elapsed since an owned session was observed idle; other activity may be unknown",
       lastActivityElapsed: "Elapsed since last recorded session activity; idle not confirmed",
       inputWaitElapsed: "Elapsed since the current input wait was first observed",
       unreadCompletionElapsed: "Elapsed since an unread completion was observed; idle not confirmed",
@@ -169,17 +172,11 @@ const messages = {
       projectFormat: "Unsupported project response format",
       projectNoPath: "Project has no available folder path",
       sessionFormat: "Unsupported session response format",
-      activityUnavailable: "Session activity ordering unavailable; retry",
       missingProjectId: "Creation response lacks a project ID; outcome unknown",
       rootChangedDialog: "Backend root changed; reopen the dialog",
       rootChangedBrowser: "Backend root changed; reopen the browser",
       routeNotUnique: "Could not find a unique profile route",
       unknown: "Unknown error",
-      otherProfilesUnsupported: "This version cannot read other profiles",
-      routingUnsupported: "This version does not support connection routing",
-      openUnsupported: "This version cannot open sessions",
-      createOtherUnsupported: "This version can create sessions only for the current profile",
-      openOtherUnsupported: "This version can open only the current profile",
       projectUiUnsupported: "This version lacks the public route or UI components needed to create a project",
       statusFormat: "Unsupported status source format",
       emptyGeneration: "Generation returned no content",
@@ -313,6 +310,7 @@ const messages = {
     },
     settings: {
       cronHelp: "僅依工作階段來源辨識 Cron，無來源時保留。",
+      botChatHelp: "在近期工作階段與未讀紅點中顯示各 profile 的 Bot Chat；群組聊天的內部工作階段一律隱藏。",
       recentSessionCount: "近期工作階段",
       messagingHelp: "選擇要在泡泡及未讀紅點中顯示的訊息平台。來源未知時仍顯示；未讀紀錄會保留。",
       platforms: "訊息平台",
@@ -332,6 +330,7 @@ const messages = {
       loadingProfiles: "載入設定檔…",
       hideOffline: "隱藏離線設定檔",
       showCron: "顯示 Cron 工作階段",
+      showBotChat: "顯示 Bot Chat",
       developerMode: "開發者模式", developerHelp: "有閒置、等待輸入或完成的觀察紀錄時，在設定檔頭像顯示經過時間。",
 
       profilesUnknown: "設定檔無法載入・狀態未知",
@@ -357,6 +356,7 @@ const messages = {
       onlineUnobserved: "在線",
       historicalIdle: "自上次確認閒置起經過的時間；目前活動狀態未知",
       observedIdle: "自觀察到工作結束起經過的時間；其他活動可能未知",
+      observedSessionIdle: "自觀察到此設定檔的工作階段閒置起經過的時間；其他活動可能未知",
       lastActivityElapsed: "距上次記錄的工作階段活動已過的時間；未確認閒置",
       inputWaitElapsed: "自首次觀察到目前等待輸入起經過的時間",
       unreadCompletionElapsed: "自觀察到未讀完成起經過的時間；未確認閒置",
@@ -396,17 +396,11 @@ const messages = {
       projectFormat: "專案回應格式不支援",
       projectNoPath: "專案沒有可用的資料夾路徑",
       sessionFormat: "工作階段回應格式不支援",
-      activityUnavailable: "工作階段活動排序無法使用，請重試",
       missingProjectId: "建立回應缺少專案 ID，結果未知",
       rootChangedDialog: "後端根目錄已變更，請重新開啟對話框",
       rootChangedBrowser: "後端根目錄已變更，請重新開啟瀏覽器",
       routeNotUnique: "找不到唯一的設定檔路由",
       unknown: "未知錯誤",
-      otherProfilesUnsupported: "此版本不支援讀取其他設定檔",
-      routingUnsupported: "此版本不支援連線路由",
-      openUnsupported: "此版本不支援開啟工作階段",
-      createOtherUnsupported: "此版本只能建立目前設定檔的工作階段",
-      openOtherUnsupported: "此版本只能開啟目前設定檔",
       projectUiUnsupported: "此版本缺少建立專案所需的公開路由或介面元件",
       statusFormat: "狀態來源格式不支援",
       emptyGeneration: "生成回應沒有內容",
@@ -486,54 +480,53 @@ function displayName(p){
  if(name.toLowerCase()==='default') return 'Hermes'
  return name.replace(/[-_]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase())
 }
-const scopeError=e=>/^invalid params for session\.list: scope: Extra inputs are not permitted(?: — the client and the Hermes backend are out of sync \(different versions\); run `hermes update` and restart both)?$/i.test(typeof e==='string'?e:e?.message||e?.detail||'')
 const DEADLINE=30000
 function bounded(task,label){
  let timer
  return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new LocalizedTimeoutError(label)),DEADLINE)})]).finally(()=>clearTimeout(timer))
 }
+function assertOwnerConnection(owner){
+ if(!owner?.route||owner.route.connectionId!==owner.connectionId||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.connectionChanged')
+}
 async function requestOwner(owner,method,params,spawnPriority='background',beforeDispatch){
- if(typeof host.requestProfile==='function') return bounded(()=>{beforeDispatch?.();return host.requestProfile(owner.route,method,params,DEADLINE,{spawnPriority})},method)
- if(!beforeDispatch&&host.state.connectionId.get()===owner.connectionId && host.state.profile.get()===owner.name && typeof host.request==='function') return bounded(()=>host.request(method,params),method)
- throw new LocalizedError('errors.otherProfilesUnsupported')
+ return bounded(()=>{assertOwnerConnection(owner);beforeDispatch?.();return host.requestProfile(owner.route,method,params,DEADLINE,{spawnPriority})},method)
 }
-async function recentData(owner,spawnPriority='background',rest=null){
- const connection=host.state.connectionId.get(),profile=host.state.profile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
- const dispose=[host.state.connectionId,host.state.profile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)changed=true}):null)
- const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
- try{return await recentDataScoped(owner,spawnPriority,rest,sameScope)}finally{for(const off of dispose)if(typeof off==='function')off()}
+async function recentData(owner,spawnPriority='background',botChat=false){
+ const connection=host.state.connectionId.get(),profile=host.state.gatewayProfile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
+ const dispose=[host.state.connectionId,host.state.gatewayProfile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.gatewayProfile.get()!==profile)changed=true}):null)
+ const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
+ try{const data=await recentDataScoped(owner,spawnPriority,sameScope,botChat);recentLast.set(recentLastKey(owner,botChat),{data,updatedAt:Date.now()});return data}finally{for(const off of dispose)if(typeof off==='function')off()}
 }
-async function recentDataScoped(owner,spawnPriority,rest,sameScope){
- const list=params=>{
-  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
-  return requestOwner(owner,'session.list',params,spawnPriority)
+const BOT_CHAT_TITLE='Bot Chat'
+const recentTime=row=>[row.last_active_at,row.last_active,row.updated_at,row.started_at].find(t=>Number.isFinite(t)&&t>0)??null
+async function recentDataScoped(owner,spawnPriority,sameScope,botChat){
+ const requireScope=()=>{if(!sameScope())throw new LocalizedError('errors.connectionChanged')}
+ const list=async params=>{
+  requireScope()
+  const result=await requestOwner(owner,'session.list',params,spawnPriority,requireScope)
+  requireScope()
+  return result
  }
- let result
- try { result=await list({limit:200,scope:'stored'}); if(result?.error) throw result.error }
- catch(e){if(!scopeError(e)) throw e;result=await list({limit:200})}
- if(result?.error || !Array.isArray(result?.sessions) || (result.scope!=null && result.scope!=='stored')) throw new LocalizedError('errors.sessionFormat')
- // Canonical stored history excludes open canonical sessions; legacy has no scope.
- let sessions=result.sessions
- if(result.scope==='stored'){
-  const live=await list({limit:200,scope:'live'})
-  if(live?.error || live?.scope!=='live' || !Array.isArray(live.sessions)) throw new LocalizedError('errors.liveSessionFormat')
-  sessions=[...live.sessions,...sessions]
- }
+ // The canonical picker projection includes last_active_at in Unix seconds.
+ // Independent reads share one round trip. Canonical Bot Chat is hidden from session.list; the public
+ // exact-title lookup returns only it (never group-chat rows) and resolves its compression lineage to
+ // the live tip. Its failure means no row.
+ const [stored,live,titled]=await Promise.all([
+  list({limit:200,scope:'stored',picker:true}),
+  list({limit:200,scope:'live',picker:true}),
+  botChat?list({title:BOT_CHAT_TITLE}).catch(()=>null):null
+ ])
+ if(stored?.error)throw stored.error
+ if(stored?.scope!=='stored'||!Array.isArray(stored.sessions))throw new LocalizedError('errors.sessionFormat')
+ if(live?.error||live?.scope!=='live'||!Array.isArray(live.sessions))throw new LocalizedError('errors.liveSessionFormat')
  const seen=new Map(),unique=[]
- for(const x of sessions){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id);if(previous){if(previous.source!==source)previous.sourceConflict=true}else{const entry={...x,source,sourceConflict:false};seen.set(x.id,entry);unique.push(entry)}}
- let activity={}
- if(unique.length){
-  const profile=typeof owner.route==='string'?owner.name:owner.route?.targetProfile
-  if(!profile||!sameScope()||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.routingUnsupported')
-  if(typeof rest!=='function')throw new LocalizedError('errors.activityUnavailable')
-  let data
-  try{data=await rest('/recent-activity',{method:'POST',body:{profile,ids:unique.map(x=>x.id)},timeoutMs:10000})}catch{throw new LocalizedError('errors.activityUnavailable')}
-  if(!sameScope()||host.state.connectionId.get()!==owner.connectionId)throw new LocalizedError('errors.routingUnsupported')
-  if(data?.profile!==profile||!data.activity||typeof data.activity!=='object'||Array.isArray(data.activity)||unique.some(x=>!Object.hasOwn(data.activity,x.id)||(data.activity[x.id]!==null&&(typeof data.activity[x.id]!=='number'||!Number.isFinite(data.activity[x.id])||data.activity[x.id]<=0))))throw new LocalizedError('errors.activityUnavailable')
-  activity=data.activity
+ for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
+ if(!titled?.error&&Array.isArray(titled?.sessions)){
+  for(const x of titled.sessions){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
  }
- // Unknown timestamps retain input order after known activity; unread is independent.
- const rows=unique.map((x,index)=>({x,index,time:typeof activity[x.id]==='number'&&Number.isFinite(activity[x.id])&&activity[x.id]>0?activity[x.id]:null})).sort((a,b)=>(b.time??-Infinity)-(a.time??-Infinity)||a.index-b.index).slice(0,200).map(({x,time})=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,last_activity_at:time,last_active:x.last_active,updated_at:x.updated_at,started_at:x.started_at}))
+ if(!sameScope())throw new LocalizedError('errors.connectionChanged')
+ // Untimed rows retain their relative native order; unread is independent.
+ const rows=unique.sort((a,b)=>(b.time??0)-(a.time??0)).slice(0,200).map(x=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),last_activity_at:x.time}))
  return {rows}
 }
 async function projectData(owner,spawnPriority='background',beforeDispatch){
@@ -543,24 +536,17 @@ async function projectData(owner,spawnPriority='background',beforeDispatch){
  for(const p of tree.projects){const label=p.isNoProject?{fallback:'project.home'}:typeof p.label==='string'&&p.label.trim()?p.label:{fallback:'project.uncategorized'};for(const id of p.sessionIds||[]) if(typeof id==='string'&&!projects.has(id)) projects.set(id,label);for(const repo of p.repos||[]) for(const group of repo.groups||[]) for(const row of group.sessions||[]) if(typeof row.id==='string'&&!projects.has(row.id)) projects.set(row.id,label)}
  return {labels:Object.fromEntries(projects),choices:tree.projects.filter(p=>!p.isNoProject&&(!p.isAuto||(Array.isArray(p.sessionIds)&&p.sessionIds.some(id=>typeof id==='string'&&id)))).map(p=>{const path=typeof p.path==='string'&&p.path.trim()?p.path.trim():(p.repos||[]).find(r=>typeof r.path==='string'&&r.path.trim())?.path?.trim()||'';return {id:p.id,label:p.label||p.id||{fallback:'project.untitled'},path,copyPath:typeof p.path==='string'?p.path:'',icon:typeof p.icon==='string'&&p.icon.trim()?p.icon.trim():'',color:typeof p.color==='string'?p.color:'',isAuto:!!p.isAuto,stored:p.isAuto===false&&p.isNoProject===false}})}
 }
-function routeFor(name,connectionId,activeProfile,routes){
- if(routes===null){if(connectionId==null) return name;throw new LocalizedError('errors.routingUnsupported')}
+function routeFor(name,connectionId,routes){
  if(!Array.isArray(routes)) throw new LocalizedError('errors.routeFormat')
  const valid=routes.filter(r=>r && typeof r.connectionId==='string'&&r.connectionId.trim()&&typeof r.profile==='string'&&r.profile.trim()&&typeof r.targetProfile==='string'&&r.targetProfile.trim()&&['local','remote'].includes(r.mode))
- let source=connectionId
- if(source==null){const primary=valid.filter(r=>r.mode==='local'&&r.profile===activeProfile&&r.primary===true);if(primary.length===1) source=primary[0].connectionId;else {const local=[...new Set(valid.filter(r=>r.mode==='local'&&r.profile===activeProfile).map(r=>r.connectionId))];if(local.length===1) source=local[0]}}
- const matches=valid.filter(r=>r.connectionId===source&&r.profile===name)
+ const matches=valid.filter(r=>r.connectionId===connectionId&&r.profile===name)
  if(matches.length!==1) throw new LocalizedError('errors.routeNotUnique')
  return matches[0]
 }
 const launchOwnerKey=({connectionId,name,route})=>JSON.stringify([route?.connectionId??connectionId,name])
-const launchDestination=({connectionId,route})=>JSON.stringify(typeof route==='string'?[connectionId,route]:[route.connectionId,route.profile,route.targetProfile])
+const launchDestination=({connectionId,route})=>JSON.stringify([connectionId,route.connectionId,route.profile,route.targetProfile])
 async function openOwned(owner,id){
- if(typeof host.openSession!=='function') throw new LocalizedError('errors.openUnsupported')
- if(typeof owner.route==='string'){
-  if(host.state.connectionId.get()!==owner.connectionId || host.state.profile.get()!==owner.name) throw new LocalizedError('errors.openOtherUnsupported')
-  return host.openSession(id,{profile:owner.name,intent:'in-place'})
- }
+ assertOwnerConnection(owner)
  return host.openSession(id,{route:owner.route,intent:'in-place'})
 }
 // A plugin-owned overlay remains visible even when macOS hides native scrollbars.
@@ -605,30 +591,159 @@ const rowArcCss=`[data-session-waiting]{width:14px;text-align:center;transform:s
 const activityScope={generation:0,listeners:new Set(),initialized:false}
 function initActivityScope(){
  if(activityScope.initialized)return;activityScope.initialized=true
- for(const atom of [host.state.gateway,host.state.connectionId,host.state.profile]){let last=atom?.get?.();atom?.subscribe?.(()=>{const next=atom.get();if(next===last)return;last=next;activityScope.generation++;for(const fn of activityScope.listeners)fn()})}
+ for(const atom of [host.state.gateway,host.state.connectionId,host.state.gatewayProfile]){let last=atom?.get?.();atom?.subscribe?.(()=>{const next=atom.get();if(next===last)return;last=next;activityScope.generation++;for(const fn of activityScope.listeners)fn()})}
 }
 const subscribeActivityScope=fn=>(activityScope.listeners.add(fn),()=>activityScope.listeners.delete(fn))
 const getActivityGeneration=()=>activityScope.generation
+const matchesGatewayScope=(connection,profile,epoch,generation)=>activityScope.generation===generation&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&(sdk.gatewayActivationEpoch?.()??null)===epoch
 function useActivityScope(){
  initActivityScope();const generation=useSyncExternalStore(subscribeActivityScope,getActivityGeneration,getActivityGeneration)
  const epoch=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- return {generation,epoch,gateway:host.state.gateway?.get?.()??null,connection:host.state.connectionId?.get?.()??null,profile:host.state.profile?.get?.()??null}
+ return {generation,epoch,gateway:host.state.gateway?.get?.()??null,connection:host.state.connectionId?.get?.()??null,profile:host.state.gatewayProfile.get()}
 }
 function useRowActivity(owner,rows){
  const rest=useContext(DialogRestContext),{activity}=useProfileInputWaiting(owner,rest,false),states=activity?.states||{}
  return Object.fromEntries((rows||[]).filter(r=>Object.hasOwn(states,r.id)).map(r=>[r.id,states[r.id]]))
 }
 const ACTIVITY_TTL=20000
+const PUSH_EVIDENCE_TTL=45000
+const StatusPushContext=createContext(false)
+const activityExpiry=data=>(data?.started??0)+(data?.ttl??ACTIVITY_TTL)
+
+function useStatusPush(subscribe,{connection,profile,epoch,generation,gateway}){
+ const client=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
+ const [available,setAvailable]=useState(false)
+ useEffect(()=>{
+  if(!client){setAvailable(false);return}
+  let off, timer, live=true
+  const ownerScope=JSON.stringify([generation,connection,profile,epoch])
+  const refresh=()=>{
+   if(!live||gateway!=='open'||!matchesGatewayScope(connection,profile,epoch,generation))return
+   void client.invalidateQueries({predicate:({queryKey:k})=>{
+    if(k[0]!=='sessioncrew')return false
+    if(k[1]==='profile-input-waiting'){
+     try{return JSON.parse(k[2])[0]===ownerScope}catch{return false}
+    }
+    return (k[1]==='status'||k[1]==='completion-snapshot')&&k[2]===connection&&k[3]===profile&&k[4]===epoch&&k[k[1]==='status'?5:6]===generation
+   }})
+  }
+  try{
+   off=subscribe?.('plugin.sessioncrew.status.changed',event=>{
+    if(!live||timer!==undefined||event?.connectionId!=null&&event.connectionId!==connection)return
+    timer=setTimeout(()=>{timer=undefined;refresh()},300)
+   })
+  }catch{/* The host does not expose a usable event subscription. */}
+  const supported=typeof off==='function'
+  setAvailable(supported)
+  if(typeof window!=='undefined')window.addEventListener('focus',refresh)
+  return()=>{
+   live=false;clearTimeout(timer)
+   if(typeof window!=='undefined')window.removeEventListener('focus',refresh)
+   if(supported)off()
+  }
+ },[subscribe,client,connection,profile,epoch,generation,gateway])
+ return available
+}
 class OwnerActivityConflict extends Error{}
-function useProfileInputWaiting(owner,rest,poll=true){
- const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,key=JSON.stringify([generation,connection,profile,epoch,owner?.name,route])
- const supported=!!owner&&!!rest&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&route.targetProfile===owner.name
- const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,staleTime:10000,refetchOnMount:poll,refetchOnWindowFocus:poll,refetchInterval:poll?10000:false,queryFn:async()=>{
-  const started=Date.now(),sameScope=()=>activityScope.generation===generation&&host.state.gateway?.get?.()==='open'&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&(typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===epoch)
+const wireId=value=>typeof value==='string'&&value.length<=256&&value.trim()===value&&!!value&&!/[\x00-\x1f\x7f]/.test(value)
+const sequence=value=>Number.isSafeInteger(value)&&value>=0
+const missingActiveMethod=error=>error?.code!=null?error.code===-32601:/^(?:JSON-RPC -32601: )?Method not found(?:: session\.active_list)?$/i.test(error?.message||'')
+const inventoryReads=new Map()
+function scopedInventory(connection){
+ const scope=JSON.stringify([connection,host.state.gatewayProfile.get(),sdk.gatewayActivationEpoch?.(),activityScope.generation])
+ if(!inventoryReads.has(scope))inventoryReads.set(scope,bounded(()=>host.profileRoutes(connection),'common.routeLookup').finally(()=>inventoryReads.delete(scope)))
+ return inventoryReads.get(scope)
+}
+function canonicalActivityRoute(owner,routes){
+ const {route,connectionId}=owner
+ const actual=routeFor(route.profile,connectionId,routes)
+ return actual.targetProfile===route.targetProfile&&actual.mode===route.mode&&routes.filter(r=>r?.connectionId===connectionId).every(r=>{
+  if(r.profile===route.targetProfile&&r.targetProfile!==route.targetProfile)return false
+  return r.targetProfile!==route.targetProfile||r.mode===route.mode
+ })
+}
+// Live and roster reads share the three-request budget across activations.
+let activeOwnerPolls=0
+const ownerPollQueue=[]
+async function withOwnerPoll(task){
+ if(activeOwnerPolls<3)activeOwnerPolls++
+ else await new Promise(resolve=>ownerPollQueue.push(resolve))
+ try{return await task()}finally{const next=ownerPollQueue.shift();if(next)next();else activeOwnerPolls--}
+}
+let methodScope,liveListFallback=new Set()
+function parseLiveRows(reply,fallback){
+ if(reply?.error||!Array.isArray(reply?.sessions)||fallback&&reply.scope!=='live')return {sessions:[],complete:false}
+ const byId=new Map(),duplicates=new Set()
+ let complete=reply.sessions.length<200&&!reply.next_cursor
+ for(const r of reply.sessions.slice(0,200)){
+  if(!wireId(r?.id)){complete=false;continue}
+  if(byId.has(r.id)||duplicates.has(r.id)){complete=false;byId.delete(r.id);duplicates.add(r.id);continue}
+  const valid=wireId(r.source)&&(fallback?typeof r.running==='boolean'&&(r.session_id===undefined||r.session_id===r.id):r.id===r.session_key&&['working','waiting','starting','idle'].includes(r.status))
+  if(!valid||['oneshot','subagent'].includes(r.source)){complete=false;duplicates.add(r.id);continue}
+  byId.set(r.id,{id:r.id,source:r.source,status:fallback?(r.running?'working':null):r.status})
+ }
+ return {sessions:[...byId.values()],complete}
+}
+function parseChildRoster(reply){
+ if(reply?.error||!Array.isArray(reply?.sessions)||reply.sessions.length>200)return {parents:[],complete:false}
+ const parents=new Map(),seen=new Set();let complete=true
+ for(const r of reply.sessions){
+  if(!wireId(r?.session_id)||seen.has(r.session_id)||!sequence(r.subagents)||!sequence(r.background)||!Array.isArray(r.tasks)||r.tasks.length!==r.subagents||r.tasks.length>200||r.tasks.some(t=>!wireId(t?.subagent_id)||!wireId(t.status))||new Set(r.tasks.map(t=>t.subagent_id)).size!==r.tasks.length){
+   complete=false;if(wireId(r?.session_id)){seen.add(r.session_id);parents.delete(r.session_id)}continue
+  }
+  seen.add(r.session_id)
+  const tasks=r.tasks.filter(t=>['queued','starting','pending','running'].includes(t.status))
+  if(tasks.length!==r.tasks.length)complete=false
+  if(tasks.length)parents.set(r.session_id,tasks.map(t=>({id:t.subagent_id,kind:t.status==='running'?'recent':'queued',leased:t.status==='running'})))
+ }
+ return {parents:[...parents],complete}
+}
+const freshActivity=(data,now)=>now>=data?.started&&now<activityExpiry(data)?data:null
+const usableActivity=(query,now)=>query.isError?null:freshActivity(query.data,now)
+async function readOwnerEvidence(owner,scope,sameScope,signal,ttl,readRoster=false){
+ owner={connectionId:owner.connectionId,name:owner.name,route:{...owner.route}}
+ return withOwnerPoll(async()=>{
+  const check=()=>{if(signal?.aborted||!sameScope())throw Error('activity scope changed')}
+  check()
+  if(typeof document!=='undefined'&&document.hidden)throw Error('activity polling paused')
+  const started=Date.now(),route=owner.route
+  // On a shared primary the v1.0.4 SDK itself passes route.profile on the
+  // wire. A descriptor-only alias cannot attest that backend authority.
+  if(route.profile!==route.targetProfile)throw new OwnerActivityConflict('unproven activity alias')
+  const confirm=async()=>{check();if(!canonicalActivityRoute(owner,await scopedInventory(owner.connectionId)))throw new OwnerActivityConflict('activity route changed');check()}
+  await confirm()
+  if(methodScope!==scope){methodScope=scope;liveListFallback=new Set()}
+  const methods=liveListFallback,routeKey=JSON.stringify(ownerRouteKey(owner))
+  const live=async()=>{
+   if(!methods.has(routeKey)){
+    try{
+     const result=await requestOwner(owner,'session.active_list',{},'background',check)
+     if(result?.error)throw result.error
+     return {...parseLiveRows(result,false),canonical:true}
+    }catch(error){if(!missingActiveMethod(error))throw error;await confirm();methods.add(routeKey)}
+   }
+   const result=await requestOwner(owner,'session.list',{scope:'live',limit:200,include_hidden:true,picker:false},'background',check)
+   return {...parseLiveRows(result,true),canonical:false}
+  }
+  const result=readRoster?parseChildRoster(await requestOwner(owner,'subagent.roster',{profile:route.targetProfile},'background',check)):await live()
+  await confirm()
+  if(Date.now()-started>=ttl)throw Error('activity expired')
+  return {...result,started,ttl,observedAt:Date.now()}
+ })
+}
+function useProfileInputWaiting(owner,rest,poll=true,v3=false){
+ const push=useContext(StatusPushContext),ttl=push?PUSH_EVIDENCE_TTL:ACTIVITY_TTL
+ const polling={staleTime:push?30000:10000,refetchOnMount:poll,refetchOnWindowFocus:poll?'always':false,refetchOnReconnect:poll?'always':false,refetchInterval:poll?(push?30000:10000):false}
+ const {generation,epoch,gateway,connection,profile}=useActivityScope(),route=owner?.route,scope=JSON.stringify([generation,connection,profile,epoch]),key=JSON.stringify([scope,owner?.name,route,v3?3:1])
+ const supported=!!owner&&(v3||!!rest)&&gateway==='open'&&connection===owner.connectionId&&typeof route==='object'&&route?.connectionId===connection&&route.profile===owner.name&&(v3||route.targetProfile===owner.name)
+ const q=useQuery({queryKey:['sessioncrew','profile-input-waiting',key],enabled:supported,retry:false,...polling,queryFn:async({signal}={})=>{
+  const started=Date.now(),sameScope=()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation)
+  if(v3)return readOwnerEvidence(owner,scope,sameScope,signal,ttl)
+  // Old /status backend: retain Phase 1's separate row-ownership check.
   const [active,roster]=await Promise.all([requestOwner(owner,'session.active_list',{profile:owner.name}),requestOwner(owner,'subagent.roster',{profile:owner.name}).catch(()=>null)]);if(!sameScope()||!Array.isArray(active?.sessions)||active.sessions.length>200)throw Error('activity unavailable')
   const ids=[],seen=new Set();for(const r of active.sessions){if(!r||typeof r.session_key!=='string'||!r.session_key||r.session_key.length>256||r.id!==r.session_key||typeof r.source!=='string'||!r.source||!['working','waiting','starting','idle'].includes(r.status)||seen.has(r.session_key))throw Error('invalid activity');seen.add(r.session_key);ids.push(r.session_key)}
   const ownership=ids.length?await rest('/row-owners',{method:'POST',body:{ids},timeoutMs:10000}):null
-  if(!sameScope()||Date.now()-started>=ACTIVITY_TTL||ids.length&&(!ownership?.owners||!ownership?.sources))throw Error('ownership unavailable')
+  if(!sameScope()||Date.now()-started>=ttl||ids.length&&(!ownership?.owners||!ownership?.sources))throw Error('ownership unavailable')
   for(const r of active.sessions)if(!Object.hasOwn(ownership.owners,r.id)||ownership.owners[r.id]!==owner.name||!Object.hasOwn(ownership.sources,r.id)||ownership.sources[r.id]!==r.source)throw new OwnerActivityConflict('ownership mismatch')
   const eligible=new Set(active.sessions.filter(r=>['idle','starting','working'].includes(r.status)).map(r=>r.id)),background=[]
   let rosterKnown=Array.isArray(roster?.sessions),unmatchedBackground=false
@@ -641,12 +756,20 @@ function useProfileInputWaiting(owner,rest,poll=true){
   }
   const uniqueBackground=[...new Set(background)].sort(),backgroundSet=new Set(uniqueBackground),states=Object.fromEntries(active.sessions.map(r=>[r.id,backgroundSet.has(r.id)?'background':r.status]))
   const inputWait=active.sessions.filter(r=>r.status==='waiting').map(r=>JSON.stringify([r.id,r.source])).sort()
-  return {states,waiting:inputWait.length>0,inputWaitKey:JSON.stringify(inputWait),working:active.sessions.some(r=>r.status==='working'||r.status==='starting'),background:uniqueBackground,started,observedAt:Date.now(),sessions:active.sessions,rosterKnown,unmatchedBackground}
+  return {states,waiting:inputWait.length>0,inputWaitKey:JSON.stringify(inputWait),working:active.sessions.some(r=>r.status==='working'||r.status==='starting'),background:uniqueBackground,started,ttl,observedAt:Date.now(),sessions:active.sessions,rosterKnown,unmatchedBackground}
  }})
- const [,tick]=useState(0);useEffect(()=>{if(!q.data)return;const timer=setTimeout(()=>tick(n=>n+1),Math.max(0,q.data.started+ACTIVITY_TTL-Date.now()));return()=>clearTimeout(timer)},[q.data])
- useEffect(()=>{if(!poll||!supported||typeof host.onEvent!=='function')return;return host.onEvent('gateway.ready',()=>{void q.refetch({cancelRefetch:false})})},[poll,supported,key])
- const age=Date.now()-q.data?.started
- return {activity:supported&&!q.isError&&age>=0&&age<ACTIVITY_TTL?q.data:null,conflict:supported&&q.isError&&q.error instanceof OwnerActivityConflict}
+ const children=useQuery({queryKey:['sessioncrew','profile-input-waiting',key,'roster'],enabled:supported&&v3,retry:false,...polling,queryFn:({signal}={})=>readOwnerEvidence(owner,scope,()=>host.state.gateway?.get?.()==='open'&&matchesGatewayScope(connection,profile,epoch,generation),signal,ttl,true)})
+ const [,tick]=useState(0);useEffect(()=>{
+  const timers=[q.data,children.data].filter(data=>Number.isFinite(data?.started)).map(data=>setTimeout(()=>tick(n=>n+1),Math.max(0,activityExpiry(data)-Date.now())))
+  return()=>timers.forEach(clearTimeout)
+ },[q.data,children.data])
+ useEffect(()=>{if(!poll||!supported||typeof host.onEvent!=='function')return;return host.onEvent('gateway.ready',event=>{
+  if(v3&&(typeof document!=='undefined'&&document.hidden||event?.connectionId!==connection||![profile,route.profile].includes(event?.profile)))return
+  void q.refetch({cancelRefetch:false});if(v3)void children.refetch({cancelRefetch:false})
+ })},[poll,supported,key])
+ const now=Date.now(),live=supported?usableActivity(q,now):null,roster=supported&&v3?usableActivity(children,now):null
+ const evidence=React.useMemo(()=>live||roster?{live,roster}:null,[live,roster])
+ return {activity:v3?evidence:live,conflict:supported&&q.isError&&q.error instanceof OwnerActivityConflict}
 }
 // Absence is not completion: retain the known executing cohort across partial
 // lists, and require explicit idle for every member with the same source.
@@ -654,7 +777,7 @@ function observeIdle(previous,activity,allowed){
  const executing=new Map(),since=null
  if(!allowed||!activity||activity.waiting)return {executing,since,activity}
  if(previous?.activity===activity)return previous
- const fresh=previous?.activity&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
+ const fresh=previous?.activity&&activity.started>=previous.activity.started&&activity.observedAt<activityExpiry(previous.activity)
  const history=fresh?previous:null,sessions=activity.sessions||[]
  const byId=new Map(sessions.map(r=>[r.id,r]))
  if(!activity.rosterKnown||[...(history?.executing||[])].some(([id,source])=>byId.has(id)&&byId.get(id).source!==source))return {executing,since,activity}
@@ -669,14 +792,14 @@ function observeIdle(previous,activity,allowed){
  return {executing:history?.since&&!allIdle?executing:cohort,since:allIdle?(history?.since??activity.observedAt/1000):null,activity}
 }
 const elapsedMinutes=(clock,since)=>Math.max(0,Math.floor((clock-since*1000)/60000))
-function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,...props}){
- const tr=useTranslator(),{activity,conflict}=useProfileInputWaiting(owner,rest),waiting=activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
+function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,projection,protocol,skipOwnerReads,...props}){
+ const tr=useTranslator(),v3=protocol===3,{activity,conflict}=useProfileInputWaiting(protocol&&!skipOwnerReads?owner:null,rest,true,v3),waiting=v3?projection.waiting:activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
  const previous=history.current?.key===attentionKey?history.current:null
- const continuedWait=waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt-previous.activity.started<ACTIVITY_TTL
- const waitingSince=waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
+ const continuedWait=!v3&&waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt<activityExpiry(previous.activity)
+ const waitingSince=v3?projection.waitingSince:waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
  useEffect(()=>()=>onActivity(ownerName,attentionKey,undefined,null),[ownerName,attentionKey,onActivity])
- useEffect(()=>{const next=observeIdle(history.current?.key===attentionKey?history.current:null,activity,idleAllowed);history.current={...next,key:attentionKey,waitingSince};onActivity(ownerName,attentionKey,activity,next.since,conflict)},[ownerName,attentionKey,onActivity,activity,idleAllowed,conflict,waitingSince])
- const busy=activity&&(activity.working||activity.background.length>0)
+ useEffect(()=>{if(v3){onActivity(ownerName,attentionKey,activity,null,conflict);return}const next=observeIdle(history.current?.key===attentionKey?history.current:null,activity,idleAllowed);history.current={...next,key:attentionKey,waitingSince};onActivity(ownerName,attentionKey,activity,next.since,conflict)},[ownerName,attentionKey,onActivity,activity,idleAllowed,conflict,v3,v3?null:waitingSince])
+ const busy=v3?projection.working:activity&&(activity.working||activity.background.length>0)
  const allowed=props.developerMode&&!busy&&status!=='offline'&&status!=='working'
  const idle=allowed&&!waiting?props.idleMinutes:null
  const attentionSince=allowed&&!activity?.unmatchedBackground?(waiting?waitingSince:!conflict&&idle===null?unreadSince:null):null
@@ -694,9 +817,20 @@ const recentRowPadding=8,recentChevron={width:12,flexShrink:0,textAlign:'center'
 const recentRowPaddingRight=recentRowPadding+scrollCueWidth+scrollCueRight
 const normalizeRecentSessionCount=count=>recentSessionCounts.includes(count)?count:defaultRecentSessionCount
 const recentStaleTime=10000
-const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId,owner?.name,typeof route==='string'?'legacy':route?.connectionId,route?.profile,route?.targetProfile,route?.mode]}
-const recentQueryKey=(scope,owner)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),0]
-const recentRows=(data,settings)=>data?.rows.filter(row=>row.sourceConflict||(settings.showCron||row.source!=='cron')&&sourceVisible(row.source,settings.hiddenMessagingSources))
+const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId,owner?.name,route?.connectionId,route?.profile,route?.targetProfile,route?.mode]}
+// The trailing variant keeps the Bot Chat lookup out of the default query; off stays the historical key.
+const recentQueryKey=(scope,owner,botChat=false)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),botChat?'bot-chat':0]
+// Bot Chat rows come only from the canonical title lookup and follow showBotChat; group-chat rooms never list.
+const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?settings.showBotChat===true:row.sourceConflict||(settings.showCron||row.source!=='cron')&&row.source!=='bot_room'&&sourceVisible(row.source,settings.hiddenMessagingSources))
+// The host drops unobserved queries after five minutes and every activation starts new keys. Keep each
+// owner's last verified list outside the query cache so a bubble reopens with rows while it refreshes.
+const recentLast=new Map(),recentWarmAge=300000,recentWarmLimit=3
+const recentLastKey=(owner,botChat)=>JSON.stringify([...ownerRouteKey(owner),botChat])
+const recentWarm=(owner,botChat)=>Date.now()-(recentLast.get(recentLastKey(owner,botChat))?.updatedAt??0)<recentWarmAge
+// Kept rows start out expired: they are shown, but opening the latest one waits for this activation's list.
+const recentQuery=(scope,owner,botChat)=>({queryKey:recentQueryKey(scope,owner,botChat),initialData:()=>recentLast.get(recentLastKey(owner,botChat))?.data,initialDataUpdatedAt:0,retry:false,staleTime:recentStaleTime})
+// Project labels use activation-independent keys, so retaining the query itself is enough.
+const projectRetention=86400000
 const recentFresh=query=>query.status==='success'&&!query.isInvalidated&&Date.now()-query.dataUpdatedAt<recentStaleTime
 const avatarContextCss=`
 [data-avatar-context] > button {
@@ -714,15 +848,14 @@ const avatarContextCss=`
 [data-avatar-context] > button > i {flex:none;pointer-events:none}
 [data-avatar-context] > [role="alert"] {display:block}
 `
-function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:false,hiddenMessagingSources:[]},menu}){
+function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol=1,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
  const tr=useTranslator()
- const activeConnection=useValue(host.state.connectionId),activeProfile=useValue(host.state.profile),activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- const recentRest=useContext(DialogRestContext)
+ const {connection:activeConnection,profile:activeProfile,epoch:activation,generation}=useActivityScope()
  const baseCount=normalizeRecentSessionCount(settings.recentSessionCount)
  const [page,setPage]=useState({baseCount,extra:0}),[atBottom,setAtBottom]=useState(false),[projectGeneration,setProjectGeneration]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),rowLock=useRef(false),latestIntent=useRef(null),quickStarted=useRef(false)
  if(page.baseCount!==baseCount)setPage({baseCount,extra:0})
  const count=baseCount*3+(page.baseCount===baseCount?page.extra:0)
- const key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation],owner),intentKey=JSON.stringify(queryKey)
+ const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),listQuery=recentQuery([activeConnection,activeProfile,activation,generation],owner,botChat),{queryKey}=listQuery,intentKey=JSON.stringify(queryKey)
  const menuIsCurrent=menu?.isCurrent
  function liveMenuOwner(){
   if(!owner||!menuIsCurrent()||activation!==null&&typeof sdk.gatewayActivationEpoch==='function'&&sdk.gatewayActivationEpoch()!==activation)return null
@@ -736,9 +869,11 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
   quickOpens?.add(intentKey)
   rowLock.current=true;setBusy(true);setError('')
   try{
-   const watermark=completion.watermark(target,id,true)
-   await openOwned(target,id)
-   if(!menu||menuIsCurrent())await completion.ack(target,id,watermark,menu?menuIsCurrent:undefined)
+  if(completion.version!==3){
+    const watermark=completion.watermark(target,id,true)
+    await openOwned(target,id)
+    if(!menu||menuIsCurrent())await completion.ack(target,id,watermark,menu?menuIsCurrent:undefined)
+   }else await openOwned(target,id)
    if(!menu||menuIsCurrent())onOpened()
   }
   catch(e){if(!menu||menuIsCurrent())setError({message:()=>tr('session.openFailure',errorMessage(e,tr)||tr('errors.unknown'))})}
@@ -747,7 +882,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const queryState=()=>sdk.queryClient?.getQueryState?.(queryKey)
  // Consume the open/retry intent once; interval and focus callbacks stay background.
  const recentIntent=useRef(null)
- const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,recentRest)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
+ const q=useQuery({...listQuery,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,botChat)},enabled:!!owner,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
  useEffect(()=>{if(q.data)recentIntent.current=intentKey},[intentKey,q.data])
  useEffect(()=>{
   if(latestIntent.current&&latestIntent.current.key!==intentKey){latestIntent.current=null;setBusy(false)}
@@ -757,9 +892,9 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
   return q.refetch({cancelRefetch:false})
  }
  const rows=recentRows(q.data,settings)
- const activity=useRowActivity(menu?null:owner,menu?null:rows)
+ const legacyActivity=useRowActivity(menu||protocol!==1?null:owner,rows),activity=projection?.states??legacyActivity
  const projectIntent=useRef(0)
- const projects=useQuery({queryKey:['sessioncrew','projects',...key,projectGeneration],queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner&&!menu,retry:false})
+ const projects=useQuery({queryKey:['sessioncrew','projects',...key,projectGeneration],queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner&&!menu,retry:false,gcTime:projectRetention})
  const routeStatus=phase==='loading'?tr('session.findingRoute'):localizeError(phase)||tr('common.connectionNotReady')
  const listStatus=q.isError?tr(!menu&&rows?.length?'session.refreshFailure':'session.loadFailure',localizeError(errorMessage(q.error,tr)||tr('errors.unknown'))):q.fetchStatus==='idle'||(menu&&q.fetchStatus==='paused')?tr('common.connectionNotReady'):tr('session.loading')
  const retryList=()=>jsx('button',{type:'button',disabled:q.isFetching,onClick:()=>void refetchRecent(),children:tr('common.retry')},'retry')
@@ -825,7 +960,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,settings={showCron:
  const projectLabel=id=>projects.isError?tr('project.loadFailed'):projects.isPending?tr('project.loading'):(typeof projects.data?.labels?.[id]==='object'?tr(projects.data.labels[id].fallback):projects.data?.labels?.[id])||tr('project.uncategorized')
  const content=!owner?placeholder([jsx('span',{children:routeStatus},'message'),phase!=='loading'?jsx('button',{onClick:retryRoutes,children:tr('common.retry')},'retry'):null]):q.isPending?placeholder(listStatus,q.fetchStatus!=='idle'):!listReady?placeholder([jsx('span',{role:'alert',children:listStatus},'message'),retryList()]):jsxs(React.Fragment,{children:[
   jsx('style',{children:rowArcCss}),
-  jsx(RecentScroll,{style:recentList,revision:Math.min(count,rows.length),onBottomChange:setAtBottom,children:rows.length?rows.slice(0,count).map(row=>jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',gap:10,textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):activity[row.id]!=='background'&&completion.watermark(owner,row.id).length?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':tr('completion.unread'),title:tr('completion.unread'),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{...ellipsis,display:'block',fontSize:12,color:'var(--ui-text-primary)'},title:row.title||tr('session.untitled'),children:row.title||tr('session.untitled')}),jsx('span',{style:{...ellipsis,display:'block',fontSize:11,marginTop:0},title:projectLabel(row.id),children:'▧ '+projectLabel(row.id)})]}),jsx('span',{'aria-hidden':true,style:recentChevron,children:'›'})]},row.id)):tr('session.empty')},baseCount),
+  jsx(RecentScroll,{style:recentList,revision:Math.min(count,rows.length),onBottomChange:setAtBottom,children:rows.length?rows.slice(0,count).map(row=>jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',gap:10,textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):(projection||activity[row.id]!=='background')&&completion.watermark(owner,row.id).length?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':tr('completion.unread'),title:tr('completion.unread'),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{...ellipsis,display:'block',fontSize:12,color:'var(--ui-text-primary)'},title:row.title||tr('session.untitled'),children:row.title||tr('session.untitled')}),jsx('span',{style:{...ellipsis,display:'block',fontSize:11,marginTop:0},title:projectLabel(row.id),children:'▧ '+projectLabel(row.id)})]}),jsx('span',{'aria-hidden':true,style:recentChevron,children:'›'})]},row.id)):tr('session.empty')},baseCount),
   q.isError?jsxs('div',{role:'alert',children:[listStatus,retryList()]}):null,
   error?jsx('div',{role:'alert',children:localizeError(error)}):null,
   projects.isError?jsx('button',{onClick:()=>setProjectGeneration(n=>n+1),children:tr('project.retry')}):null
@@ -926,11 +1061,11 @@ function useProjectRowActions({owner,isCurrent,getLiveOwner,projectOpen,choices,
  })
 
  function capture(row,trigger){
-  return {row,trigger,label:row?projectLabelText(row,tr):'',owner:{...owner,route:typeof owner.route==='string'?owner.route:{...owner.route}},
-   epoch:sdk.gatewayActivationEpoch?.(),profile:host.state.profile.get(),panel:panel.current}
+  return {row,trigger,label:row?projectLabelText(row,tr):'',owner:{...owner,route:{...owner.route}},
+   epoch:sdk.gatewayActivationEpoch?.(),profile:host.state.gatewayProfile.get(),panel:panel.current}
  }
  function inScope(target){
-  if(!target?.panel||target.panel!==panel.current||!latest.current?.projectOpen||!isCurrent()||host.state.profile.get()!==target.profile||sdk.gatewayActivationEpoch?.()!==target.epoch)return false
+  if(!target?.panel||target.panel!==panel.current||!latest.current?.projectOpen||!isCurrent()||host.state.gatewayProfile.get()!==target.profile||sdk.gatewayActivationEpoch?.()!==target.epoch)return false
   const current=getLiveOwner(launchDestination(target.owner))
   return !!current&&current.name===target.owner.name&&current.route?.mode===target.owner.route?.mode
  }
@@ -1052,9 +1187,9 @@ function ProjectDialog({owner:ownerProp,ownerName,isCurrent,onClose,onCreated,on
  const mkdirUnknown=useRef(false),alive=useRef(true),lock=useRef(false),generation=useRef(false),route=owner.route,unknownKey=JSON.stringify([route.connectionId,route.targetProfile])
  useEffect(()=>{alive.current=true;return ()=>{alive.current=false}},[])
  const activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
- const [scope]=useState(()=>({connection:host.state.connectionId.get(),profile:host.state.profile.get(),epoch:typeof sdk.gatewayActivationEpoch==='function'?sdk.gatewayActivationEpoch():null})),lost=useRef(false)
- const scopeValid=()=>!lost.current&&isCurrent()&&typeof scope.connection==='string'&&typeof host.activeConnectionId==='function'&&host.activeConnectionId()===scope.connection&&typeof scope.epoch==='number'&&sdk.gatewayActivationEpoch()===scope.epoch&&scope.connection===owner.connectionId&&scope.connection===owner.route.connectionId&&host.state.connectionId.get()===scope.connection&&host.state.profile.get()===scope.profile
- useEffect(()=>{const check=()=>{if(host.state.connectionId.get()!==scope.connection||host.state.profile.get()!==scope.profile){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}};const a=host.state.connectionId.subscribe(check),b=host.state.profile.subscribe(check);return ()=>{a();b()}},[])
+ const [scope]=useState(()=>({connection:host.state.connectionId.get(),profile:host.state.gatewayProfile.get(),epoch:typeof sdk.gatewayActivationEpoch==='function'?sdk.gatewayActivationEpoch():null})),lost=useRef(false)
+ const scopeValid=()=>!lost.current&&isCurrent()&&typeof scope.connection==='string'&&typeof host.activeConnectionId==='function'&&host.activeConnectionId()===scope.connection&&typeof scope.epoch==='number'&&sdk.gatewayActivationEpoch()===scope.epoch&&scope.connection===owner.connectionId&&scope.connection===owner.route.connectionId&&host.state.connectionId.get()===scope.connection&&host.state.gatewayProfile.get()===scope.profile
+ useEffect(()=>{const check=()=>{if(host.state.connectionId.get()!==scope.connection||host.state.gatewayProfile.get()!==scope.profile){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}};const a=host.state.connectionId.subscribe(check),b=host.state.gatewayProfile.subscribe(check);return ()=>{a();b()}},[])
  useEffect(()=>{if(activation!==scope.epoch){lost.current=true;setScopeLost(true);setPaths([]);setBrowsing(false)}},[activation])
  const visible=()=>alive.current&&isCurrent()
  const groups=[[tr('project.ideaCategoryNotes'),tr('project.ideaNotes')],[tr('project.ideaCategoryHabits'),tr('project.ideaHabits')],[tr('project.ideaCategoryLearning'),tr('project.ideaLearning')],[tr('project.ideaCategoryCreative'),tr('project.ideaCreative')],[tr('project.ideaCategoryExplore'),tr('project.ideaExplore')],[tr('project.ideaCategoryTools'),tr('project.ideaTools')]]
@@ -1115,7 +1250,7 @@ function Launchers({owner,ownerName,isCurrent,getLiveOwner,isLaunching,beginLaun
  const route=owner?.route, ownerScope=ownerRouteKey(owner)
  const queryKey=['sessioncrew','projects',...ownerScope,projectGeneration]
  const projectIntent=useRef(0)
- const projects=useQuery({queryKey,queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner,retry:false})
+ const projects=useQuery({queryKey,queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner,retry:false,gcTime:projectRetention})
  const key=JSON.stringify([owner?.connectionId,owner?.name,owner?.route])
  const launchKey=owner&&launchOwnerKey(owner),destination=owner&&launchDestination(owner)
  const launch=pending.current.get(launchKey),busy=!!launch?.inflight
@@ -1141,11 +1276,9 @@ function Launchers({owner,ownerName,isCurrent,getLiveOwner,isLaunching,beginLaun
    if(record.phase==='pre-dispatch'){
     if(project&&!project.path)throw new LocalizedError('errors.projectNoPath')
     const params=project?{source:'desktop',cwd:project.path,cwd_explicit:true}:{source:'desktop'}
-    const sameOwner=host.state.connectionId.get()===dispatchOwner.connectionId&&host.state.profile.get()===dispatchOwner.name
-    const routed=typeof host.requestProfile==='function'
-    if(((typeof dispatchOwner.route==='string'||!routed)&&!sameOwner)||(!routed&&typeof host.request!=='function'))throw new LocalizedError('errors.createOtherUnsupported')
+    assertOwnerConnection(dispatchOwner)
     record.phase='dispatched'
-    const result=routed?await host.requestProfile(dispatchOwner.route,'session.create',params,undefined,{spawnPriority:'foreground'}):await host.request('session.create',params)
+    const result=await host.requestProfile(dispatchOwner.route,'session.create',params,undefined,{spawnPriority:'foreground'})
     if(result?.error)return
     const id=[result?.stored_session_id,result?.session_key,result?.session_id].find(value=>typeof value==='string'&&value.trim())
     if(!id)return
@@ -1212,6 +1345,14 @@ function queueQuote(storage,key,task){
  return job
 }
 const quoteEditorAvailable=['Dialog','DialogContent','DialogHeader','DialogTitle','DialogFooter','Button','Input'].every(k=>!!sdk[k])
+// Rotation runs on its own clock (quoteRefreshes ticks = one phrase every 30 s), not on status
+// refreshes, whose cadence depends on push delivery and the fallback poll.
+const quoteTickMs=6000
+function ClockedStatusQuote(props){
+ const [tick,setTick]=useState(0)
+ useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden)setTick(n=>n+1)},quoteTickMs);return()=>clearInterval(timer)},[])
+ return jsx(StatusQuote,{...props,statusRefresh:tick})
+}
 function StatusQuote({storage,ownerKey,status,statusDialog,statusRefresh=0,lastQuotes}){
  const [source,setSource]=useState({storage,generation:0})
  if(source.storage!==storage)setSource({storage,generation:source.generation+1})
@@ -1394,28 +1535,90 @@ function partitionRailSnapshot(data){
  return {rows,invalidOwners}
 }
 const emptyRailSnapshot=partitionRailSnapshot([])
-function snapshotReason(q,now,enabled){
+const fleetSources=new Map()
+function acceptFleetSource(connection,source){
+ if(!wireId(source)||fleetSources.has(connection)&&fleetSources.get(connection)!==source)throw Error('unexpected fleet source')
+ fleetSources.set(connection,source)
+}
+function fleetInventoryKey(inventory,connection){
+ if(!Array.isArray(inventory))return null
+ const routes=inventory.filter(r=>r?.connectionId===connection)
+ if(!routes.length||new Set(routes.map(r=>r.profile)).size!==routes.length||routes.some(r=>!wireId(r.profile)||!wireId(r.targetProfile)||!['local','remote'].includes(r.mode)))return null
+ return JSON.stringify(routes.map(r=>JSON.stringify([r.profile,r.targetProfile,r.mode])).sort())
+}
+async function readFleet(rest,path,timeoutMs,connection,check,version3,previousLegacy,confirmV3=(data)=>data){
+ const inventory=()=>scopedInventory(connection).catch(()=>null)
+ const focus=()=>host.state.focusedSessionOwner?.get?.()
+ const proveFocus=routes=>{const owner=focus();return !owner||owner.connectionId===connection&&routes?.some(r=>r?.connectionId===connection&&r.profile===owner.profile)}
+ const validate=data=>{if(!check())throw new LocalizedError('errors.connectionChanged');return data}
+ const before=await inventory(),key=fleetInventoryKey(before,connection)
+ if(!check()||(!previousLegacy||fleetSources.has(connection))&&focus()?.connectionId&&focus().connectionId!==connection||fleetSources.has(connection)&&(!key||!proveFocus(before)))throw new LocalizedError('errors.connectionChanged')
+ const focusMatched=proveFocus(before)
+ const data=validate(await rest(path,{method:'GET',timeoutMs}))
+ if(version3(data)){
+  const after=validate(await inventory())
+  if(!key||!focusMatched||fleetInventoryKey(after,connection)!==key||!proveFocus(after))throw new LocalizedError('errors.connectionChanged')
+  return confirmV3(data,after.filter(r=>r?.connectionId===connection).map(({connectionId,profile,targetProfile,mode})=>({connectionId,profile,targetProfile,mode})))
+ }
+ return data
+}
+const statusSources=['gateway','turns','prompts','children','background']
+function normalizeStatusEvidence(row,started){
+ const coverage=Object.fromEntries(statusSources.map(k=>[k,['ok','partial','unavailable'].includes(row.coverage?.[k])?row.coverage[k]:'unavailable']))
+ let intact=statusSources.every(k=>coverage[k]===row.coverage?.[k])
+ const facts=(key,scope,parse,maxTtl)=>{
+  if(!Array.isArray(row[key])||row[key].length>4096){intact=false;coverage[scope]='unavailable';return []}
+  const result=[]
+  for(const item of row[key]){
+   const fact=parse(item)
+   if(!fact||(maxTtl&&!sequence(item.ttl_ms))){intact=false;if(coverage[scope]==='ok')coverage[scope]='partial';continue}
+   result.push(maxTtl?{...fact,until:started+Math.min(maxTtl,item.ttl_ms)}:fact)
+  }
+  return result
+ }
+ const evidence={evidence_version:3,profile:row.profile,source_id:row.source_id,server_epoch:row.server_epoch,dataset_id:row.dataset_id,started,online:row.online,state:row.state,coverage,
+  // null: the journal has no activity in its 24 h window; undefined: backend predates the field or sent junk.
+  last_activity_ms:row.last_activity_ms===null?null:sequence(row.last_activity_ms)?row.last_activity_ms:undefined,
+  turns:facts('turns','turns',x=>wireId(x?.sid)&&wireId(x.group)&&['working','starting'].includes(x.phase)?{sid:x.sid,group:x.group,phase:x.phase}:null,120000),
+  hands:facts('hands','prompts',x=>wireId(x?.sid)?{sid:x.sid}:null,300000),
+  children:facts('children','children',x=>wireId(x?.parent_sid)&&wireId(x.child_sid)&&wireId(x.subagent_hash)&&['working','running','starting','queued','recent'].includes(x.phase)?{sid:x.child_sid,parent:x.parent_sid,phase:x.phase}:null,300000),
+  background:facts('background_parents','background',x=>wireId(x)?x:null,0)}
+ evidence.authoritative=row.authoritative===true&&intact&&coverage.background!=='unavailable'&&statusSources.every(k=>k==='background'||coverage[k]==='ok')
+ return evidence
+}
+// The row alone decides this render; expired evidence hands the profile back to its owner reads.
+const rowDecides=(row,now)=>row?.authoritative===true&&[row.turns,row.hands,row.children].every(facts=>facts.every(x=>x.until>now))
+function snapshotReason(q,now,enabled,ttl){
  if(q.isError)return 'requestError'
  if(q.data===undefined)return enabled?'pending':'unavailable'
  if(!Array.isArray(q.data))return 'requestError'
- if(!Number.isFinite(q.dataUpdatedAt)||now-q.dataUpdatedAt>=STATUS_TTL||q.dataUpdatedAt>now+1000)return 'expired'
+ if(!Number.isFinite(q.dataUpdatedAt)||now-q.dataUpdatedAt>=ttl||q.dataUpdatedAt>now+1000)return 'expired'
  return null
 }
-function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
+function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push){
+ const ttl=push?PUSH_EVIDENCE_TTL:STATUS_TTL
  const scope=JSON.stringify([connection,profile,epoch,generation]), current=useRef(scope);current.current=scope
- const sameScope=()=>current.current===scope&&activityScope.generation===generation&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile&&(typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===epoch)
+ const sameScope=()=>current.current===scope&&matchesGatewayScope(connection,profile,epoch,generation)
  const history=useRef(null);if(history.current?.scope!==scope)history.current={scope,starts:new Map(),idleFences:new Map(),estimateFences:new Map(),oneshotFences:new Map(),statusRefresh:0}
  const statusHistory=history.current
  const [clock,tick]=useState(()=>Date.now())
  const enabled=!!profile&&typeof rest==='function'
- const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation],enabled,retry:false,staleTime:STATUS_TTL,refetchInterval:5000,refetchOnWindowFocus:true,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:['sessioncrew','status',connection,profile,epoch,generation,3],enabled,retry:false,staleTime:push?30000:STATUS_TTL,refetchInterval:push?30000:5000,refetchOnWindowFocus:'always',refetchOnReconnect:'always',queryFn:async({signal}={})=>{
  try{
-  const sampledAt=Date.now()
-  const data=await rest('/status',{method:'GET',timeoutMs:10000})
-  if(signal?.aborted||history.current!==statusHistory||!sameScope())throw new LocalizedError('errors.connectionChanged')
-  if(!Array.isArray(data))throw new LocalizedError('errors.statusFormat')
+  const sampledAt=Date.now(),isV3=data=>Array.isArray(data)&&data.some(row=>row?.evidence_version===3)
+  const data=await readFleet(rest,'/status',10000,connection,()=>!signal?.aborted&&history.current===statusHistory&&sameScope(),isV3,statusHistory.protocol===1)
+  if(!Array.isArray(data)||data.length>1000)throw new LocalizedError('errors.statusFormat')
+  if(isV3(data)){
+   statusHistory.protocol=3
+   const source=data[0]?.source_id,server=data[0]?.server_epoch
+   if(!wireId(source)||!wireId(server)||data.some(r=>r?.evidence_version!==3||r.source_id!==source||r.server_epoch!==server))throw new LocalizedError('errors.statusFormat')
+   acceptFleetSource(connection,source)
+   statusHistory.starts.clear();statusHistory.statusRefresh++
+   return data.map(row=>wireId(row.profile)&&typeof row.online==='boolean'&&wireId(row.state)&&sequence(row.as_of_ms)&&(row.dataset_id===null||wireId(row.dataset_id))?normalizeStatusEvidence(row,sampledAt):{profile:row.profile,evidence_version:3})
+  }
+  statusHistory.protocol=data.length?1:statusHistory.protocol??(fleetSources.has(connection)?3:undefined)
   const {rows}=partitionRailSnapshot(data),samples=new Map()
-  const starts=history.current.starts,now=Date.now();if(history.current.lastAt&&now-history.current.lastAt>STATUS_TTL)starts.clear();history.current.lastAt=now
+  const starts=history.current.starts,now=Date.now();if(history.current.lastAt&&now-history.current.lastAt>ttl)starts.clear();history.current.lastAt=now
   for(const row of rows.values()){
    const status=railStatus(row),since=backendIdleStart(row)
    const proof=oneshotProof(row,sampledAt,now)
@@ -1438,24 +1641,111 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway}){
  useEffect(()=>{
   if(!enabled||gateway!=='open'||typeof host.onEvent!=='function')return
   return host.onEvent('gateway.ready',event=>{
-   if((event?.connectionId??null)!==connection||event?.profile!==profile||!sameScope()||!snapshotReason(q,Date.now(),enabled))return
+   if((event?.connectionId??null)!==connection||event?.profile!==profile||!sameScope()||!push&&!snapshotReason(q,Date.now(),enabled,ttl))return
    void q.refetch({cancelRefetch:false})
   })
- },[enabled,gateway,scope,q.data,q.dataUpdatedAt,q.isError,q.refetch])
+ },[enabled,gateway,scope,push,ttl,q.data,q.dataUpdatedAt,q.isError,q.refetch])
  useEffect(()=>{const update=()=>{if(!document.hidden)tick(Date.now())};const timer=setInterval(update,1000);document.addEventListener('visibilitychange',update);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',update)}},[])
  const {starts,idleFences,estimateFences,oneshotFences}=history.current
- const now=Date.now(),reason=snapshotReason(q,now,enabled)
+ const now=Date.now(),reason=snapshotReason(q,now,enabled,ttl)
  const lastSuccessAt=Array.isArray(q.data)&&q.dataUpdatedAt>0&&q.dataUpdatedAt<=now+1000?q.dataUpdatedAt:null
- const snapshot=React.useMemo(()=>reason?emptyRailSnapshot:partitionRailSnapshot(q.data),[reason,q.data])
+ const last=React.useMemo(()=>Array.isArray(q.data)?partitionRailSnapshot(q.data):emptyRailSnapshot,[q.data]),snapshot=reason?emptyRailSnapshot:last
  if(reason)starts.clear()
  const rows=new Map()
  for(const [name,row] of snapshot.rows){
+  if(row.evidence_version===3){if(now>=row.started&&now-row.started<ttl)rows.set(name,row);continue}
   const status=railStatus(row),since=backendIdleStart(row),start=starts.get(name)
   if(status==='idle'&&validIdleStart(since,now))rows.set(name,{...row,presentationIdleSince:since})
   else if(status==='online_unobserved'&&sharedIdleHistory(row)&&start)rows.set(name,{...row,presentationIdleSince:start.since,idleSampledAt:start.sampledAt,historicalIdle:true})
   else rows.set(name,row)
  }
- return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
+ // An expired authoritative row waits for the refetch instead of starting owner reads.
+ // The scoped query key drops this memory on a scope change; a failed refetch voids it.
+ const awaitsRow=name=>!q.isError&&!rows.has(name)&&last.rows.get(name)?.authoritative===true
+ const confirmedV3=Array.isArray(q.data)&&q.data.some(r=>r?.evidence_version===3)
+ const protocol=confirmedV3?3:statusHistory.protocol??(Array.isArray(q.data)&&q.data.length?1:reason==='pending'?0:null)
+ return [{rows,awaitsRow,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
+}
+const EMPTY_IDLE='\u0000empty'
+// Idle origin (epoch seconds) for a trusted journal with no activity in 24 h: shown as ">24h".
+const STALE_JOURNAL_IDLE_SINCE=1
+// Owner-scoped evidence in, one projection out. Covered A rows override overlapping
+// journal facts: v3 has remaining TTL, not an event age that can prove a later open.
+function projectEvidence(sample,row,previous,now,unread,statusTTL){
+ const decided=rowDecides(row,now);if(decided)sample=null
+ const states=Object.create(null),live=freshActivity(sample?.live,now),roster=freshActivity(sample?.roster,now),rpc=new Map((live?.sessions||[]).map(r=>[r.id,r]))
+ const turns=row?.turns||[],group=new Map(),ambiguous=new Set(),parentByChild=new Map(),phaseByChild=new Map(),rosterParents=new Map(roster?.parents),childrenByParent=new Map()
+ let partial=false
+ for(const t of turns){if(t.until<=now){partial=true;continue}if(group.has(t.sid)&&group.get(t.sid)!==t.group)ambiguous.add(t.sid);else group.set(t.sid,t.group)}
+ for(const c of row?.children||[]){
+  if(c.until<=now){partial=true;continue}
+  if(parentByChild.has(c.sid)&&parentByChild.get(c.sid)!==c.parent){parentByChild.set(c.sid,null);partial=true}else parentByChild.set(c.sid,c.parent)
+  if(!phaseByChild.has(c.sid)||['working','running'].includes(c.phase))phaseByChild.set(c.sid,c.phase)
+ }
+ const isChild=sid=>parentByChild.has(sid)
+ const groupOf=sid=>group.get(sid)??sid
+ for(const [sid,parent] of parentByChild){
+  let root=parent,depth=0;const visited=new Set([sid])
+  while(root&&isChild(root)&&!visited.has(root)&&depth<16){visited.add(root);root=parentByChild.get(root);depth++}
+  if(!root||visited.has(root)||isChild(root)){partial=true;continue}
+  if(!childrenByParent.has(root))childrenByParent.set(root,new Set())
+  childrenByParent.get(root).add(sid)
+ }
+ const children=[]
+ for(const root of new Set([...childrenByParent.keys(),...rosterParents.keys()])){
+  if(isChild(root)){partial=true;continue}
+  const hooked=[...(childrenByParent.get(root)||[])].map(id=>{const phase=phaseByChild.get(id);return {id,kind:['queued','starting'].includes(phase)?'queued':'recent',leased:['running','working'].includes(phase)}})
+  const resident=rosterParents.get(root)
+  if(resident&&hooked.length)partial=true // No shared identity in the roster; do not add both sets.
+  for(const child of resident??hooked)children.push({...child,id:JSON.stringify([root,child.id])})
+ }
+ const childCount=children.length
+ const covered=new Map(),blocked=new Set(),working=new Set(),starting=new Set(),idle=new Set(),hands=new Set()
+ for(const r of rpc.values()){
+  if(isChild(r.id)||ambiguous.has(r.id))continue
+  if(live.canonical)covered.set(groupOf(r.id),r.status)
+ }
+ for(const h of row?.hands||[]){
+  const g=groupOf(h.sid)
+  if(isChild(h.sid)||covered.has(g))continue
+  if(h.until<=now){partial=true;continue}
+  if(!ambiguous.has(h.sid)){hands.add(h.sid);blocked.add(g);states[h.sid]='waiting'}
+ }
+ for(const r of rpc.values()){
+  if(isChild(r.id)||ambiguous.has(r.id))continue
+  const g=groupOf(r.id)
+  if(r.status==='waiting'){hands.add(r.id);blocked.add(g);states[r.id]='waiting'}
+  else if(r.status==='idle')idle.add(JSON.stringify([r.id,r.source]))
+ }
+ const mark=(sid,phase)=>{
+  const g=groupOf(sid)
+  if(!phase||isChild(sid)||ambiguous.has(sid)||blocked.has(g))return
+  if(phase==='working'||phase==='starting'){(phase==='working'?working:starting).add(g);if(states[sid]!=='working')states[sid]=phase}
+ }
+ for(const r of rpc.values())mark(r.id,r.status)
+ for(const t of turns)if(t.until>now&&!covered.has(t.group))mark(t.sid,t.phase)
+ const background=[...new Set(row?.background||[])].filter(sid=>!isChild(sid)&&!ambiguous.has(sid))
+ for(const sid of background)if(!states[sid])states[sid]='background'
+ const availUntil=Math.min((row?.started??0)+statusTTL,...(decided?[]:[activityExpiry(live),activityExpiry(roster)]))
+ const waiting=hands.size>0,active=working.size>0||starting.size>0
+ // Core retires unviewed idle sessions (and answers [] while retiring), so a
+ // complete canonical empty feed is idle only when the hook journal coverage is ok.
+ const journalTrusted=statusSources.every(k=>k==='background'||row?.coverage[k]==='ok')
+ const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&(decided?row.state==='idle'&&row.online===true:(idle.size>0||rpc.size===0&&journalTrusted)&&live?.canonical&&live.complete&&roster?.complete&&journalTrusted)
+ const dataset=row&&JSON.stringify([row.source_id,row.server_epoch,row.dataset_id])
+ // An empty-feed idle sample carries a sentinel identity. Continuity holds on any
+ // overlap or when either side is empty-anchored; dataset/TTL changes still reset.
+ if(scopedIdle&&idle.size===0)idle.add(EMPTY_IDLE)
+ // The journal's last activity is the real end of work; it survives hidden windows and reloads.
+ // A trusted journal with no activity in its 24 h window: idle for over a day (rendered ">24h").
+ // A fixed origin, not `now`-relative: each profile is projected at its own Date.now(), so a
+ // relative anchor reordered every ">24h" profile on every render. Ties keep roster order.
+ const journalIdle=!scopedIdle?null:row?.last_activity_ms===null?STALE_JOURNAL_IDLE_SINCE:sequence(row?.last_activity_ms)&&row.last_activity_ms>0&&row.last_activity_ms<=now?row.last_activity_ms/1000:null
+ const idleSince=journalIdle??(scopedIdle?(previous?.dataset===dataset&&previous?.idleSince&&now<previous.idleUntil&&(idle.has(EMPTY_IDLE)||previous.idle.has(EMPTY_IDLE)||[...idle].some(x=>previous.idle.has(x)))?previous.idleSince:now/1000):null)
+ const waitKey=JSON.stringify([...hands].sort()),waitingSince=waiting?(previous?.waitKey===waitKey?previous.waitingSince:now/1000):null
+ const observedOnline=rpc.size>0||row?.coverage.gateway==='ok'&&row.online===true
+ const status=active?'working':waiting||background.length?'waiting':scopedIdle?'idle':observedOnline?'online_unobserved':!childCount&&row?.coverage.gateway==='ok'&&row.online===false?'offline':'unknown'
+ return {status,states,waiting,waitingSince,waitKey,unread,working:active,runningCount:working.size,children,childCount,idleSince,idleUntil:availUntil,idle,dataset}
 }
 function officeStatus(row){if(!row)return 'unknown';if(!row.online)return 'offline';if(row.state==='running')return row.busy===true?'working':row.busy===false?'idle':'unknown';return ['working','waiting','idle','online_unobserved','unknown'].includes(row.state)?row.state:'unknown'}
 const statusOrder={working:0,waiting:1,idle:2,online_unobserved:3,unknown:4,offline:5}
@@ -1499,14 +1789,179 @@ function GuardedPopover({active,compact,onOpenChange,isLaunching,children}){
  return jsxs(Popover,{open:active,onOpenChange,children:children(avatar,contentRef,e=>{if(geometryClose.current){e.preventDefault();geometryClose.current=false}},content)})
 }
 // Never consume host message.complete: server catch-up can send unmarked history.
-// Only complete, bounded root snapshots can establish and advance a baseline.
+// Advance only with continuous root snapshot coverage.
+const SNAPSHOT_LEDGER_V3='completion-snapshot-v3'
+const completionKinds=['normal','bot_chat','hidden','excluded']
+const completionEvent=r=>wireId(r?.turn_hash)&&wireId(r.session_id)&&wireId(r.group)&&wireId(r.session_source)&&completionKinds.includes(r.session_kind)&&r.outcome==='completed'
+function validateCompletionV3(data){
+ if(!wireId(data.source_id)||!wireId(data.server_epoch)||!Array.isArray(data.profiles)||data.profiles.length>1000)throw new LocalizedError('errors.completionSnapshotFormat')
+ const names=new Set()
+ const profiles=data.profiles.map(p=>{
+  if(!wireId(p?.profile)||names.has(p.profile))throw new LocalizedError('errors.completionSourceFormat')
+  names.add(p.profile)
+  const unavailable={profile:p.profile,status:'unavailable'}
+  if(p.status==='unavailable')return unavailable
+  if(!['ok','partial','gap'].includes(p.status)||!wireId(p.dataset_id)||!sequence(p.gap_epoch)||!sequence(p.pruned_through)||!sequence(p.high_water)||p.pruned_through>p.high_water||!Array.isArray(p.rows)||p.rows.length>2000||p.rows.length!==p.high_water-p.pruned_through)return unavailable
+  const events=[],hashes=new Set()
+  for(const [i,r] of p.rows.entries()){
+   if(r?.seq!==p.pruned_through+i+1)return unavailable
+   if(r.excluded===true&&Object.keys(r).length===2)continue
+   if(!completionEvent(r)||r.excluded!==undefined||hashes.has(r.turn_hash))return unavailable
+   hashes.add(r.turn_hash)
+   if(!['hidden','excluded'].includes(r.session_kind)&&!['oneshot','bot_room'].includes(r.session_source))events.push({seq:r.seq,hash:r.turn_hash,sid:r.session_id,group:r.group,source:r.session_source,kind:r.session_kind})
+  }
+  return {profile:p.profile,status:p.status,dataset:p.dataset_id,gap:p.gap_epoch,pruned:p.pruned_through,high:p.high_water,events}
+ })
+ return {version:3,source_id:data.source_id,server_epoch:data.server_epoch,profiles}
+}
+const completionOwnerKey=(connection,source,profile)=>JSON.stringify([connection,source,profile])
+const completionKey=(entry,event)=>JSON.stringify([entry.dataset,event.seq,event.hash])
+class CompletionCapacityError extends Error{}
+function checkV3Ledger(value){
+ if(value?.version!==3||!Array.isArray(value.owners))throw Error('invalid v3 completion ledger')
+ if(value.owners.length>1000)throw new CompletionCapacityError()
+ const owners=new Set();let count=0
+ for(const p of value.owners){
+  const key=completionOwnerKey(p?.connection,p?.source,p?.profile)
+  if(!wireId(p?.connection)||!wireId(p.source)||!wireId(p.profile)||!wireId(p.dataset)||!sequence(p.gap)||!sequence(p.cursor)||!(p.gapFloor===null||sequence(p.gapFloor)&&p.gapFloor<=p.cursor)||!Array.isArray(p.unread)||owners.has(key))throw Error('invalid v3 completion owner')
+  owners.add(key);count+=p.unread.length
+  let seq=0
+  for(const e of p.unread){
+   if(!sequence(e?.seq)||e.seq<=seq||e.seq>p.cursor||!wireId(e.hash)||!wireId(e.sid)||!wireId(e.group)||!wireId(e.source)||!['normal','bot_chat'].includes(e.kind))throw Error('invalid v3 completion event')
+   seq=e.seq
+  }
+ }
+ if(count>5000||JSON.stringify(value).length>500000)throw new CompletionCapacityError()
+ return value
+}
+async function writeV3Ledger(storage,state,value,check){
+ checkV3Ledger(value)
+ const serialized=JSON.stringify(value)
+ if(!check())return false
+ if(serialized!==state.serialized){
+  state.writeAttempt=value
+  await storage.set(SNAPSHOT_LEDGER_V3,value)
+  if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER_V3))!==serialized)throw Error('v3 completion write not verified')
+ }
+ // Retain the verified storage value as the next operation's base even if a
+ // newer RPC superseded presentation during read-back.
+ state.writeAttempt=null;state.serialized=serialized;state.durable=value
+ if(!check())return false
+ state.ledger=value
+ return true
+}
+function useCompletionV3(storage,connection,scope,sameScope,q,queryClient,queryKey,focus,showCron,showBotChat,hiddenMessagingSources){
+ const t=useTranslator(),[,render]=useState(0),ref=useRef(null)
+ if(ref.current?.scope!==scope)ref.current={scope,ledger:null,source:null,epoch:null,failed:false,partial:false,gap:false,observed:new Map(),cleared:new Map()}
+ const state=ref.current,data=q.data?.version===3?q.data:null,latest=useRef(null)
+ latest.current=data
+ const current=()=>ref.current===state&&sameScope()
+ const alive=()=>current()&&latest.current!==null&&(!queryClient?.getQueryData||queryClient.getQueryData(queryKey)?.version===3)
+ const responseCurrent=()=>alive()&&latest.current===data&&(!queryClient?.getQueryData||queryClient.getQueryData(queryKey)===data)
+ const routeTarget=(owner,routes)=>{
+  if(owner?.connectionId!==connection)return null
+  try{const r=routeFor(owner.profile,connection,routes);return canonicalActivityRoute({route:r,connectionId:connection},routes)?r.targetProfile:null}catch{return null}
+ }
+ const focused=(profile,event,routes)=>{const id=focus.id?.get?.();return (event.sid===id||event.group===id)&&routeTarget(focus.owner?.get?.(),routes)===profile}
+ const reportError=error=>{if(current()){state.failed=!(error instanceof CompletionCapacityError);state.full=error instanceof CompletionCapacityError;render(n=>n+1)}}
+ useEffect(()=>{
+  if(!data||q.isError||q.isFetching)return
+  let live=true
+  void queueSnapshotStorage(async()=>{
+   const check=()=>live&&responseCurrent()
+   if(!check())return
+   if(!state.durable||state.writeAttempt){
+    if(!storage?.get||!storage?.set)throw Error('storage unavailable')
+    const saved=await storage.get(SNAPSHOT_LEDGER_V3),ledger=saved===undefined?{version:3,owners:[]}:checkV3Ledger(saved)
+    if(!check())return
+    state.durable=ledger;state.serialized=saved===undefined?null:JSON.stringify(saved);state.writeAttempt=null
+   }
+   const owners=new Map(state.durable.owners.map(p=>[completionOwnerKey(p.connection,p.source,p.profile),p]))
+   const observed=new Map(state.observed),cleared=new Map(state.cleared)
+   let partial=false,gap=state.gap
+   for(const p of data.profiles){
+    if(p.status==='unavailable'){partial=true;continue}
+    if(p.status==='partial')partial=true
+    const key=completionOwnerKey(connection,data.source_id,p.profile),prior=owners.get(key)
+    if(prior?.dataset===p.dataset&&p.gap<prior.gap){gap=true;continue}
+    const sameIdentity=prior?.dataset===p.dataset&&prior?.gap===p.gap
+    if(sameIdentity&&p.pruned<=prior.cursor&&p.high<prior.cursor&&(p.status==='partial'||p.status==='gap'&&prior.gapFloor===p.pruned)){partial=true;continue}
+    const bySeq=new Map(p.events.map(event=>[event.seq,event]))
+    const mismatch=sameIdentity&&prior.unread.some(e=>e.seq>p.pruned&&e.seq<=p.high&&bySeq.get(e.seq)?.hash!==e.hash)
+    const sameGap=p.status!=='gap'||prior?.gapFloor===p.pruned&&prior.cursor>p.pruned
+    const continuous=sameIdentity&&!mismatch&&sameGap&&prior.cursor>=p.pruned&&prior.cursor<=p.high
+    if(!continuous&&(prior||p.status==='gap')){gap=true;cleared.delete(key)}
+    const entry={connection,source:data.source_id,profile:p.profile,dataset:p.dataset,gap:p.gap,gapFloor:p.status==='gap'?p.pruned:null,cursor:sameIdentity?Math.max(prior.cursor,p.high):p.high,unread:continuous?prior.unread.slice():[]}
+    if(continuous)for(const e of p.events)if(e.seq>prior.cursor&&!focused(p.profile,e,data.routes)){
+     entry.unread.push(e);observed.set(completionKey(entry,e),q.dataUpdatedAt/1000)
+    }
+    owners.set(key,entry)
+   }
+   if(!await writeV3Ledger(storage,state,{version:3,owners:[...owners.values()]},check))return
+   state.source=data.source_id;state.epoch=data.server_epoch;state.routes=data.routes;state.failed=false;state.full=false;state.partial=partial;state.gap=gap;state.cleared=cleared
+   state.observed=new Map([...owners.values()].filter(p=>p.connection===connection&&p.source===state.source).flatMap(p=>p.unread.map(e=>{const key=completionKey(p,e);return [key,observed.get(key)]})))
+   render(n=>n+1)
+  }).catch(reportError)
+  return()=>{live=false}
+ },[data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage])
+ const usable=()=>current()&&!!data&&!!state.source&&data.source_id===state.source
+ const entryFor=profile=>{
+  if(!usable())return null
+  const known=state.ledger?.owners.find(p=>p.connection===connection&&p.source===state.source&&p.profile===profile),sample=data.profiles.find(p=>p.profile===profile)
+  if(!known||sample&&sample.status!=='unavailable'&&(sample.dataset!==known.dataset||sample.gap!==known.gap||sample.pruned>known.cursor||sample.status==='ok'&&sample.high<known.cursor||sample.status==='gap'&&sample.pruned!==known.gapFloor))return null
+  return known
+ }
+ const visible=e=>(showBotChat||e.kind!=='bot_chat')&&(showCron||e.source!=='cron')&&sourceVisible(e.source,hiddenMessagingSources)
+ const relevant=(entry,id)=>entry?.unread.filter(e=>!id||e.sid===id||e.group===id)??[]
+ const ack=async(profile,keys,stillSelected,checkRoutes)=>{
+  const captured=entryFor(profile),source=state.source,epoch=state.epoch
+  if(!captured||!keys.size||!stillSelected())return
+  await queueSnapshotStorage(async()=>{
+   if(!alive()||!stillSelected())return
+   const inventory=await scopedInventory(connection).catch(()=>null)
+   if(!inventory||!checkRoutes(inventory))return
+   const entry=state.durable?.owners.find(p=>p.connection===connection&&p.source===source&&p.profile===profile)
+   const snapshot=()=>queryClient?.getQueryData?.(queryKey)??latest.current
+   const sameDataset=()=>{const p=snapshot()?.profiles.find(r=>r.profile===profile);return !p||p.status==='unavailable'||p.dataset===captured.dataset&&p.gap===captured.gap&&(p.status!=='gap'||p.pruned===captured.gapFloor)&&p.high>=captured.cursor&&p.pruned<=captured.cursor}
+   const check=()=>alive()&&state.source===source&&snapshot()?.server_epoch===epoch&&sameDataset()&&entry?.dataset===captured.dataset&&entry?.gap===captured.gap&&stillSelected()
+   if(state.writeAttempt||!check())return
+   const unread=entry.unread.filter(e=>!keys.has(completionKey(entry,e)))
+   if(unread.length===entry.unread.length)return
+   if(!await writeV3Ledger(storage,state,{version:3,owners:state.durable.owners.map(p=>p===entry?{...entry,unread}:p)},check))return
+   if(entry.unread.some(visible)&&!unread.some(visible))state.cleared.set(completionOwnerKey(connection,source,profile),Date.now()/1000)
+   state.failed=false;render(n=>n+1)
+  }).catch(reportError)
+ }
+ const target=routeTarget(focus.currentOwner,state.routes),entry=entryFor(target)
+ useEffect(()=>{
+  if(!focus.currentId||!entry||state.failed)return
+  const keys=new Set(relevant(entry,focus.currentId).map(e=>completionKey(entry,e)))
+  void ack(target,keys,()=>focus.currentId===focus.id?.get?.()&&routeTarget(focus.owner?.get?.(),state.routes)===target,inventory=>routeTarget(focus.owner?.get?.(),inventory)===target)
+ },[target,focus.currentId,focus.currentOwner,entry,state,state.epoch])
+ const ownerTarget=(owner,inventory=state.routes)=>{
+  const target=routeTarget({connectionId:owner?.connectionId,profile:owner?.route?.profile??owner?.name},inventory)
+  return owner?.route&&owner.route.targetProfile!==target?null:target
+ }
+ return {activityFor:()=>null,childMetadataFor:()=>null,coverageReady:usable(),covers:profile=>!!entryFor(profile),
+  has:profile=>relevant(entryFor(profile)).some(visible),
+  watermark:(owner,id)=>relevant(entryFor(ownerTarget(owner)),id).filter(visible).map(e=>completionKey(entryFor(ownerTarget(owner)),e)),
+  ack:async()=>{}, // Opening a row is not acknowledgement; the two focus atoms are.
+  ackAll:(owner,stillSelected=()=>true)=>{const profile=ownerTarget(owner),entry=entryFor(profile);return ack(profile,new Set(relevant(entry).map(e=>completionKey(entry,e))),stillSelected,inventory=>ownerTarget(owner,inventory)===profile)},
+  unreadSince:profile=>Math.max(0,...relevant(entryFor(profile)).filter(visible).map(e=>state.observed.get(completionKey(entryFor(profile),e))||0))||null,
+  clearedAt:profile=>state.cleared.get(completionOwnerKey(connection,state.source,profile)),
+  error:state.failed?t('completion.saveFailed'):q.isError?t('completion.unavailable'):state.full?t('completion.partial'):state.gap?t('completion.rebuilt'):state.partial?t('completion.partial'):null}
+}
 const SNAPSHOT_LEDGER='completion-snapshot-v2'
 let snapshotStorageQueue=Promise.resolve()
 function queueSnapshotStorage(task){const job=snapshotStorageQueue.then(task);snapshotStorageQueue=job.catch(()=>{});return job}
-async function writeSnapshotLedger(storage,rows,baseline){
- const coverage=baseline?{source:baseline.source,profiles:[...baseline.profiles].map(([owner,p])=>({owner,database_id:p.database_id,high_water:p.high_water,rows:p.rows}))}:null
- const value={version:2,rows,coverage};await storage.set(SNAPSHOT_LEDGER,value)
- if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER))!==JSON.stringify(value))throw Error('completion storage write was not durable')
+const pendingCoverage=({database_id,high_water},rows)=>({database_id,high_water,rows:rows.filter(r=>r.status!=='terminal')})
+async function writeSnapshotLedger(storage,state,rows,baseline){
+ const coverage=baseline?{source:baseline.source,profiles:[...baseline.profiles].map(([owner,p])=>({owner,...p}))}:null
+ const value={version:2,rows,coverage},serialized=JSON.stringify(value)
+ if(serialized===state.savedSnapshot)return
+ await storage.set(SNAPSHOT_LEDGER,value)
+ if(JSON.stringify(await storage.get(SNAPSHOT_LEDGER))!==serialized)throw Error('completion storage write was not durable')
+ state.savedSnapshot=serialized
 }
 function validateSnapshot(data){
  const text=x=>typeof x==='string'&&x.length>0&&x.length<=256
@@ -1518,7 +1973,7 @@ function validateSnapshot(data){
   if(p.status==='unavailable')continue
   if(!text(p.database_id)||!Number.isSafeInteger(p.high_water)||p.high_water<0||typeof p.truncated!=='boolean'||!Array.isArray(p.rows)||p.rows.length>2000)throw new LocalizedError('errors.completionDataFormat')
   const seqs=new Set(),ids=new Set()
-  for(const r of p.rows){if(!r||!Number.isSafeInteger(r.seq)||r.seq<1||r.seq>p.high_water||seqs.has(r.seq)||!text(r.admission_id)||ids.has(r.admission_id)||!text(r.session_id)||(r.session_source!=null&&!text(r.session_source))||!['queued','started','unknown','terminal'].includes(r.status)||(r.outcome!==null&&typeof r.outcome!=='string')||(r.generation!==null&&(!Number.isSafeInteger(r.generation)||r.generation<1)))throw new LocalizedError('errors.completionEventFormat');seqs.add(r.seq);ids.add(r.admission_id)}
+  for(const r of p.rows){if(!r||!Number.isSafeInteger(r.seq)||r.seq<1||r.seq>p.high_water||seqs.has(r.seq)||!text(r.admission_id)||ids.has(r.admission_id)||!text(r.session_id)||(r.session_source!=null&&!text(r.session_source))||(r.session_kind!=null&&!text(r.session_kind))||!['queued','started','unknown','terminal'].includes(r.status)||(r.outcome!==null&&typeof r.outcome!=='string')||(r.generation!==null&&(!Number.isSafeInteger(r.generation)||r.generation<1)))throw new LocalizedError('errors.completionEventFormat');seqs.add(r.seq);ids.add(r.admission_id)}
  }
  return data
 }
@@ -1527,7 +1982,7 @@ function validStoredLedger(saved){
   if(!saved||saved.version!==2||!Array.isArray(saved.rows)||saved.rows.length>5000)return false
   const keys=new Set(),text=x=>typeof x==='string'&&x.length>0&&x.length<=256
   for(const x of saved.rows){
-   if(!x||typeof x.key!=='string'||!text(x.owner)||!text(x.session)||!text(x.database)||typeof x.connection!=='string'||typeof x.source!=='string'||(x.session_source!=null&&!text(x.session_source))||(x.last_known_session_source!=null&&!text(x.last_known_session_source))||(x.session_source_conflict!=null&&typeof x.session_source_conflict!=='boolean')||typeof x.read!=='boolean'||keys.has(x.key))return false
+   if(!x||typeof x.key!=='string'||!text(x.owner)||!text(x.session)||!text(x.database)||typeof x.connection!=='string'||typeof x.source!=='string'||(x.session_source!=null&&!text(x.session_source))||(x.last_known_session_source!=null&&!text(x.last_known_session_source))||(x.session_kind!=null&&!text(x.session_kind))||(x.session_source_conflict!=null&&typeof x.session_source_conflict!=='boolean')||typeof x.read!=='boolean'||keys.has(x.key))return false
    const source=JSON.parse(x.source),key=JSON.parse(x.key)
    if(!Array.isArray(source)||source.length!==3||!(source[0]===null||text(source[0]))||!text(source[1])||!text(source[2])||JSON.stringify(source)!==x.source||JSON.stringify(source[0])!==x.connection||!Array.isArray(key)||key.length!==5||key[0]!==x.source||key[1]!==x.owner||key[2]!==x.database||key[3]!==x.session||!text(key[4])||JSON.stringify(key)!==x.key)return false
    keys.add(x.key)
@@ -1537,81 +1992,130 @@ function validStoredLedger(saved){
  }catch{return false}
 }
 function sameSnapshotDataset(a,b){try{const x=JSON.parse(a),y=JSON.parse(b);return x[0]===y[0]&&x[1]===y[1]}catch{return false}}
-function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingSources,preferences){
+function restoreSnapshotLedger(state,saved){
+ state.savedSnapshot=null
+ state.rows=saved?.rows||[]
+ state.known=null
+ if(!saved?.coverage){state.savedSnapshot=JSON.stringify(saved);return}
+ const {source,profiles}=saved.coverage,terminalSources=new Map()
+ for(const p of profiles)for(const r of p.rows)if(r.status==='terminal'&&r.session_source)terminalSources.set(JSON.stringify([p.owner,p.database_id,r.session_id,r.admission_id]),r.session_source)
+ if(terminalSources.size){
+  // Fold legacy terminal source evidence into matching ledger entries before dropping it.
+  state.rows=state.rows.map(x=>{
+   if(!sameSnapshotDataset(x.source,source))return x
+   const previous=terminalSources.get(JSON.stringify(JSON.parse(x.key).slice(1)))
+   if(!previous)return x
+   const conflict=!!x.session_source_conflict||[x.session_source,x.last_known_session_source].some(s=>s&&s!==previous)
+   return {...x,session_source:conflict?null:x.session_source,last_known_session_source:x.last_known_session_source??x.session_source??previous,session_source_conflict:conflict}
+  })
+ }
+ state.known={source,profiles:new Map(profiles.map(p=>[p.owner,pendingCoverage(p,p.rows)]))}
+ if(profiles.every(p=>p.rows.every(r=>r.status!=='terminal')))state.savedSnapshot=JSON.stringify(saved)
+}
+// Backend presentation class: 'bot_chat' (canonical Bot Chat lineage) or 'hidden' (group-chat plumbing).
+const sessionKind=k=>k==='bot_chat'||k==='hidden'?k:null
+function useCompletion(storage,rest,{connection,profile,epoch:activation,generation:scopeGeneration,gateway},showCron,hiddenMessagingSources,preferences,showBotChat,push){
  const tr=useTranslator()
  const focusIdAtom=host.state.focusedStoredSessionId,focusOwnerAtom=host.state.focusedSessionOwner
  const focusedId=useSyncExternalStore(fn=>focusIdAtom?.subscribe?.(fn)||(()=>{}),()=>focusIdAtom?.get?.()??null,()=>null)
  const focusedOwner=useSyncExternalStore(fn=>focusOwnerAtom?.subscribe?.(fn)||(()=>{}),()=>focusOwnerAtom?.get?.()??null,()=>null)
  const focusedMatches=(owner,id)=>{const current=focusOwnerAtom?.get?.();return !!current&&typeof current.connectionId==='string'&&current.connectionId===connection&&current.profile===owner&&focusIdAtom?.get?.()===id}
- const activation=typeof sdk.useGatewayActivationEpoch==='function'?sdk.useGatewayActivationEpoch():null
  const [generation,retry]=useState(0),[,render]=useState(0),ref=useRef(null)
- const scope=JSON.stringify([connection??null,profile,activation,generation])
+ const scope=JSON.stringify([connection,profile,activation,scopeGeneration,generation])
  if(!ref.current||ref.current.scope!==scope)ref.current={scope,ready:false,failed:false,baseline:null,known:null,gap:false,rows:[],observed:new Map(),cleared:new Map(),queue:Promise.resolve()}
- const state=ref.current
- const q=useQuery({queryKey:['sessioncrew','completion-snapshot',connection,profile,activation,generation],enabled:!!profile&&typeof rest==='function',retry:false,refetchOnWindowFocus:false,refetchOnReconnect:false,refetchInterval:query=>query.state.status==='success'&&query.state.fetchFailureCount===0?15000:false,queryFn:async()=>{const data=validateSnapshot(await rest('/completion-snapshot',{method:'GET',timeoutMs:30000}));if(host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)throw new LocalizedError('errors.connectionChanged');return data}})
- const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
- const observed=JSON.stringify((q.isError||q.fetchFailureCount?[]:q.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]))
- useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
-  const update=()=>{if(!live||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation]})||[],snapshot=cache?.find({queryKey:['sessioncrew','completion-snapshot',connection,profile,activation,generation],exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?(snapshot.state.data?.profiles||[]).flatMap(p=>p.status==='ok'?p.rows.map(r=>r.session_source):[]):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
-  update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
- },[preferences,observed,connection,profile,activation,generation,queryClient])
- useEffect(()=>{let live=true
-  state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;state.rows=saved?.rows||[];state.known=saved?.coverage?{source:saved.coverage.source,profiles:new Map(saved.coverage.profiles.map(p=>[p.owner,{database_id:p.database_id,high_water:p.high_water,rows:p.rows}]))}:null;state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
-  return()=>{live=false}
- },[storage,state])
+ const state=ref.current,sameScope=()=>ref.current===state&&matchesGatewayScope(connection,profile,activation,scopeGeneration)
+ const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration,3]
+ const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,staleTime:push?60000:0,refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchInterval:push?60000:15000,queryFn:async({signal}={})=>{
+  const data=await readFleet(rest,'/completion-snapshot',30000,connection,()=>!signal?.aborted&&sameScope(),data=>data?.version===3,state.protocol===2,(data,routes)=>{
+   const snapshot=validateCompletionV3(data)
+   acceptFleetSource(connection,snapshot.source_id)
+   return {...snapshot,routes}
+  })
+  state.protocol=data?.version
+  return data?.version===3?data:validateSnapshot(data)
+ }})
  useEffect(()=>{
-  if(q.isError){state.baseline=null;return}
-  if(!q.data||q.isFetching)return
+  if(!profile||typeof rest!=='function'||gateway!=='open'||typeof host.onEvent!=='function')return
+  return host.onEvent('gateway.ready',event=>{
+   if((event?.connectionId??null)===connection&&event?.profile===profile&&sameScope())void q.refetch({cancelRefetch:false})
+  })
+ },[profile,rest,gateway,state,q.refetch])
+ const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
+ const v3=useCompletionV3(storage,connection,JSON.stringify([connection,profile,activation,scopeGeneration]),()=>matchesGatewayScope(connection,profile,activation,scopeGeneration),q,queryClient,snapshotKey,{id:focusIdAtom,owner:focusOwnerAtom,currentId:focusedId,currentOwner:focusedOwner},showCron,showBotChat,hiddenMessagingSources)
+ const observedSources=data=>(data?.profiles||[]).flatMap(p=>data.version===3?p.events?.map(e=>e.source)??[]:p.status==='ok'?p.rows.map(r=>r.session_source):[])
+ const observed=JSON.stringify(q.isError||q.fetchFailureCount?[]:observedSources(q.data))
+ useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
+  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?observedSources(snapshot.state.data):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
+  update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
+ },[preferences,observed,state,queryClient])
+ useEffect(()=>{let live=true
+  if(q.data?.version!==2)return
+  state.queue=queueSnapshotStorage(async()=>{if(!storage?.get||!storage?.set)throw Error('storage unavailable');const saved=await storage.get(SNAPSHOT_LEDGER);if(saved!==undefined&&!validStoredLedger(saved))throw Error('invalid ledger');if(!live||ref.current!==state)return;restoreSnapshotLedger(state,saved);state.ready=true;render(n=>n+1)}).catch(()=>{if(live&&ref.current===state){state.failed=true;render(n=>n+1)}})
+  return()=>{live=false}
+ },[storage,state,q.data?.version])
+ useEffect(()=>{
+  if(q.isError||q.data?.version!==2){state.baseline=null;return}
+  if(q.isFetching)return
   const data=q.data,completionObservation={since:q.dataUpdatedAt/1000,generation:activityScope.generation}
   state.queue=queueSnapshotStorage(async()=>{
-   if(state.failed||!state.ready||ref.current!==state)return
+   if(state.protocol===3||state.failed||!state.ready||!sameScope())return
    const source=JSON.stringify([connection??null,data.source_id,data.server_epoch]),old=state.baseline
    if(old&&old.source!==source)state.gap=false
    let rows=state.rows.slice();const observed=new Map(state.observed)
    const next=new Map(),known=state.known&&sameSnapshotDataset(state.known.source,source)?new Map(state.known.profiles):new Map()
+   let partial=false
    for(const p of data.profiles){
-    if(p.status!=='ok'||p.truncated)continue
+    if(p.status!=='ok'){partial=true;continue}
     const before=old?.source===source?old.profiles.get(p.profile):null
     const reference=before||known.get(p.profile)
+    const sameHistory=reference&&reference.database_id===p.database_id&&p.high_water>=reference.high_water
+    if(p.truncated){
+     const minSeq=Math.min(...p.rows.map(r=>r.seq))
+     if(!p.rows.some(r=>r.seq===p.high_water)||(sameHistory&&(minSeq>reference.high_water+1||reference.rows.some(r=>r.seq<minSeq)))){partial=true;continue}
+    }
     const prior=reference?new Map(reference.rows.map(r=>[r.admission_id,r])):new Map()
     const now=new Map(p.rows.map(r=>[r.admission_id,r]))
-    const consistent=reference&&reference.database_id===p.database_id&&p.high_water>=reference.high_water&&reference.rows.every(r=>{const n=now.get(r.admission_id);return n&&n.seq===r.seq&&n.session_id===r.session_id})&&p.rows.every(r=>prior.has(r.admission_id)||r.seq>reference.high_water)
+    const consistent=sameHistory&&reference.rows.every(r=>{const n=now.get(r.admission_id);return n&&n.seq===r.seq&&n.session_id===r.session_id})
     if(!consistent){
-    if(reference){state.gap=true;rows=rows.filter(x=>!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)}
-    else rows=rows.filter(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)return true;const r=now.get(JSON.parse(x.key)[4]);return x.database===p.database_id&&r?.session_id===x.session&&r.status==='terminal'&&r.outcome==='completed'})
-   }
-    // Dataset identity is not the session source. Classify only against an
-    // owner/database-matched complete snapshot; disagreements stay unknown.
-    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const r=now.get(JSON.parse(x.key)[4]),previous=prior.get(JSON.parse(x.key)[4]);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict}})
-    if(before&&consistent)for(const r of p.rows){const previous=prior.get(r.admission_id);const becameComplete=r.status==='terminal'&&r.outcome==='completed'&&(!previous||previous.status!=='terminal'||previous.outcome!=='completed');if(!becameComplete)continue;const key=JSON.stringify([source,p.profile,p.database_id,r.session_id,r.admission_id]);const conflict=!!(r.session_source&&previous?.session_source&&r.session_source!==previous.session_source);if(!rows.some(x=>sameSnapshotDataset(x.source,source)&&x.owner===p.profile&&x.database===p.database_id&&JSON.parse(x.key)[4]===r.admission_id)){
+     if(reference){state.gap=true;rows=rows.filter(x=>!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)}
+     else rows=rows.filter(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile)return true;const r=now.get(JSON.parse(x.key)[4]);return x.database===p.database_id&&r?.session_id===x.session&&r.status==='terminal'&&r.outcome==='completed'})
+    }
+    // Dataset identity is not the session source. Only matching owner/database
+    // evidence can classify a ledger row; disagreements stay unknown.
+    rows=rows.map(x=>{if(!sameSnapshotDataset(x.source,source)||x.owner!==p.profile||x.database!==p.database_id)return x;const id=JSON.parse(x.key)[4],r=now.get(id),previous=prior.get(id);if(!r||r.session_id!==x.session)return x;const s=r.session_source??null,known=[x.last_known_session_source,x.session_source,previous?.session_source,s].filter(Boolean),conflict=!!x.session_source_conflict||new Set(known).size>1;const kind=sessionKind(r.session_kind)??x.session_kind??null;return {...x,session_source:conflict?null:s,last_known_session_source:s??previous?.session_source??x.session_source??x.last_known_session_source??null,session_source_conflict:conflict,...(kind?{session_kind:kind}:{})}})
+    if(before&&consistent)for(const r of p.rows){const previous=prior.get(r.admission_id);const becameComplete=r.status==='terminal'&&r.outcome==='completed'&&(previous||r.seq>reference.high_water);if(!becameComplete)continue;const key=JSON.stringify([source,p.profile,p.database_id,r.session_id,r.admission_id]);const conflict=!!(r.session_source&&previous?.session_source&&r.session_source!==previous.session_source);if(!rows.some(x=>sameSnapshotDataset(x.source,source)&&x.owner===p.profile&&x.database===p.database_id&&JSON.parse(x.key)[4]===r.admission_id)){
      const read=focusedMatches(p.profile,r.session_id)
-     rows.push({key,connection:JSON.stringify(connection??null),source,owner:p.profile,database:p.database_id,session:r.session_id,session_source:conflict?null:r.session_source??null,last_known_session_source:r.session_source??previous?.session_source??null,session_source_conflict:conflict,read})
+     rows.push({key,connection:JSON.stringify(connection??null),source,owner:p.profile,database:p.database_id,session:r.session_id,session_source:conflict?null:r.session_source??null,last_known_session_source:r.session_source??previous?.session_source??null,session_source_conflict:conflict,...(sessionKind(r.session_kind)?{session_kind:sessionKind(r.session_kind)}:{}),read})
      if(!read&&!conflict)observed.set(key,completionObservation)
     }}
-    const coverage={database_id:p.database_id,high_water:p.high_water,rows:p.rows};next.set(p.profile,coverage);known.set(p.profile,coverage)
+    // Untracked rows at or below the watermark are historical, not new pending work.
+    const coverage=pendingCoverage(p,consistent?p.rows.filter(r=>prior.has(r.admission_id)||r.seq>reference.high_water):p.rows)
+    next.set(p.profile,coverage);known.set(p.profile,coverage)
    }
    if(rows.length>5000)throw Error('completion ledger full')
    const baseline={source,profiles:next},knownCoverage={source,profiles:known}
-   await writeSnapshotLedger(storage,rows,knownCoverage)
+   await writeSnapshotLedger(storage,state,rows,knownCoverage)
    if(ref.current!==state)return
    state.observed=new Map(rows.filter(x=>!x.read&&x.source===source&&observed.has(x.key)).map(x=>[x.key,observed.get(x.key)]))
-   state.rows=rows;state.baseline=baseline;state.known=knownCoverage;render(n=>n+1)
+   state.rows=rows;state.baseline=baseline;state.known=knownCoverage;state.partial=partial;render(n=>n+1)
   }).catch(()=>{if(ref.current===state){state.failed=true;state.baseline=null;render(n=>n+1)}})
  },[q.data,q.dataUpdatedAt,q.isError,q.isFetching,state,storage,connection])
  state.queryError=q.isError
- const usable=()=>ref.current===state&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&host.state.connectionId.get()===connection&&host.state.profile.get()===profile
+ const usable=()=>ref.current===state&&state.protocol!==3&&state.ready&&!state.failed&&!!state.baseline&&!state.queryError&&!!profile&&sameScope()
  const matches=(x,owner,id)=>sameSnapshotDataset(x.source,state.baseline?.source)&&x.database===state.baseline?.profiles.get(owner?.name)?.database_id&&x.connection===JSON.stringify(owner?.connectionId??null)&&x.owner===owner?.name&&x.session===id&&!x.read
  // Record only a durable acknowledgement of the last presentation-relevant
  // unread event. Background suppression and waiting hands never alter ledger
  // relevance; a future settings change is not itself an acknowledgement.
- const visible=x=>x.session_source_conflict===true||(x.session_source!=='oneshot'&&(showCron||x.session_source!=='cron')&&sourceVisible(x.session_source,hiddenMessagingSources))
+ // Kind is lineage identity, not source evidence: it applies even when sources disagree. Legacy rows
+ // without a kind keep source-only behaviour; group-chat rooms (source bot_room) never dot.
+ const visible=x=>x.session_kind!=='hidden'&&(showBotChat||x.session_kind!=='bot_chat')&&(x.session_source_conflict===true||(x.session_source!=='oneshot'&&x.session_source!=='bot_room'&&(showCron||x.session_source!=='cron')&&sourceVisible(x.session_source,hiddenMessagingSources)))
  state.visible=visible
  const clearKey=owner=>JSON.stringify([state.baseline?.source,owner.name,state.baseline?.profiles.get(owner.name)?.database_id])
  const commitAck=async(owner,rows)=>{
   const relevant=x=>covered(x,owner)&&state.visible(x),readKeys=new Set(rows.filter(x=>x.read).map(x=>x.key))
   const changed=state.rows.some(x=>relevant(x)&&readKeys.has(x.key))
   const last=changed&&!rows.some(relevant),key=clearKey(owner)
-  await writeSnapshotLedger(storage,rows,state.known)
+  await writeSnapshotLedger(storage,state,rows,state.known)
   if(ref.current===state){if(last&&usable()&&key===clearKey(owner))state.cleared.set(key,Date.now()/1000);state.rows=rows;render(n=>n+1)}
  }
  useEffect(()=>{
@@ -1626,14 +2130,14 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   }).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}})
  },[focusedId,focusedOwner,state,state.rows,state.baseline,q.isError,storage])
  const activityFor=name=>{
-  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return null
+  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||!sameScope())return null
   const a=q.data.profiles.find(p=>p.profile===name)?.activity
   if(!a||a.version!==1||a.coverage!=='observed'||a.definition!=='native active-turn lease'||!Number.isSafeInteger(a.observed_active_count)||a.observed_active_count<0||typeof a.observed_child_active!=='boolean'||!Number.isFinite(a.observed_at)||!Array.isArray(a.unknown_reasons)||!a.unknown_reasons.every(x=>typeof x==='string'))return null
   if(Object.hasOwn(a,'observed_child_count')&&(!Number.isSafeInteger(a.observed_child_count)||a.observed_child_count<0||a.observed_child_count>1000000))return {...a,observed_child_count:null,observed_child_active:null}
   return a
  }
  const childMetadataFor=name=>{
-  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||host.state.connectionId.get()!==connection||host.state.profile.get()!==profile)return null
+  if(!profile||q.isError||!Array.isArray(q.data?.profiles)||!sameScope())return null
   const a=q.data.profiles.find(p=>p.profile===name)?.activity,m=a?.child_metadata
   if(m===undefined)return undefined // old backend: retain the lease-only fallback
   if(a.version!==1||!Number.isFinite(a.observed_at)||!m||m.availability!=='available'||!Number.isSafeInteger(m.presentation_count)||m.presentation_count<0||m.presentation_count>50||!Array.isArray(m.children)||m.children.length>50||!m.children.every(x=>x&&typeof x.id==='string'&&x.id.length>0&&x.id.length<=256&&['queued','recent','stale','ended','completed','failed','interrupted'].includes(x.kind)&&typeof x.leased==='boolean')||new Set(m.children.filter(x=>x.kind==='queued'||x.kind==='recent').map(x=>x.id)).size!==m.presentation_count)return null
@@ -1650,9 +2154,10 @@ function useCompletion(storage,rest,connection,profile,showCron,hiddenMessagingS
   return since
  }
  const ackAll=async(owner,isCurrent=()=>true)=>{if(!usable()||!isCurrent())return;const selected=new Set(state.rows.filter(x=>covered(x,owner)).map(x=>x.key));if(!selected.size)return;state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}
+ if(q.data?.version===3)return {...v3,version:3,retry:()=>void q.refetch({cancelRefetch:false})}
  // Source classification comes from the scoped completion ledger, not the
  // bounded recent list. Unknown/conflicting evidence stays visible.
- return {activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):q.data?.profiles?.some(p=>p.status!=='ok'||p.truncated)?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
+ return {version:q.data?.version,activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):state.partial?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
 }
 const activityLabel=(n,t=tr)=>t('activity.observed',n)
 // Activity inputs are tri-state: unknown does not invent a child or a count.
@@ -1668,27 +2173,28 @@ export function AvatarLayers({avatar,name,color,avatarRef,unread,waiting=false,o
  const seenChildren=new Set(),children=childMetadata?.children?.filter(x=>{if(!['queued','recent'].includes(x.kind)||seenChildren.has(x.id))return false;seenChildren.add(x.id);return true})||[]
  const shadowColor=i=>i<extraRunning?statusColor.working:children[i-extraRunning]?.leased?statusColor.working:children[i-extraRunning]?.kind==='queued'?statusColor.waiting:statusColor.unknown
  const face=(ref,index=0)=>{const shadow=index>0,props={ref,'data-avatar':shadow?undefined:true,'data-child-shadow':shadow||undefined,className:'profile-rail-avatar',style:{...s.avatar,boxSizing:'border-box',border:0,outline:shadow||offline?'none':'2px solid '+color,position:'absolute',left:0,top:0,zIndex:shadow?-index:1,filter:offline?'grayscale(1)':undefined,pointerEvents:avatar?'none':undefined},...(avatar?{src:avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})};return jsx(avatar?'img':'span',props,index)}
- const minutes=attentionMinutes??idleMinutes,label=minutes===null?null:Math.floor(minutes/60)+'h'+minutes%60+'m'
+ // Idle origins come from a 24 h journal, so idle beyond that is shown as ">24h", not an exact count.
+ const minutes=attentionMinutes??idleMinutes,label=minutes===null?null:attentionMinutes===null&&minutes>=1440?'>24h':Math.floor(minutes/60)+'h'+minutes%60+'m'
  return jsx('span',{ref:box,style:{display:'block',width:'100%',height:37},children:jsxs('span',{'data-avatar-stack':true,style:{position:'relative',display:'block',margin:'0 auto',left:developerMode&&waiting&&width?Math.min(0,(width+Math.min(natural,available))/2-44):undefined,width:Math.min(natural,available),height:37},children:[jsx('span',{style:{position:'absolute',inset:0,overflow:'hidden',zIndex:0},children:Array.from({length:visible},(_,i)=>jsxs('span',{style:{position:'absolute',left:(i+1)*6,top:1.5,width:34,height:34,zIndex:-(i+1),opacity:Math.max(0,1-(i+1)/7),pointerEvents:'none'},children:[face(null,i+1),jsx('span',{'data-child-outline':true,'aria-hidden':true,style:{position:'absolute',left:0,top:0,width:34,height:34,borderRadius:'22%',boxShadow:'inset 0 0 0 1px '+shadowColor(i),zIndex:-(i+1),pointerEvents:'none'}})]},i))}),jsx(PopoverTrigger,{asChild:true,children:jsx('button',{...triggerProps,ref:avatarRef,type:'button',className:'profile-rail-hit',style:{...s.hit,position:'absolute',left:0,top:1.5,width:34,height:34,zIndex:1},children:face(null)})}),offline?jsx('span',{'data-avatar-outline':true,'aria-hidden':true,style:{position:'absolute',left:0,top:1.5,width:34,height:34,borderRadius:'22%',outline:'2px solid '+color,zIndex:2,pointerEvents:'none'}}):null,waiting||unread?jsx('span',{'data-completion-badge':unread&&!waiting||undefined,'data-avatar-waiting':waiting||undefined,'aria-hidden':true,style:{position:'absolute',left:26,top:-5,zIndex:3,pointerEvents:'none',...(waiting?{fontSize:14,lineHeight:1}:{...unreadCircle,left:28,top:-3})},children:waiting?'✋':undefined}):null,label!==null?jsx('span',{[attentionMinutes===null?'data-idle-minutes':'data-elapsed-minutes']:true,'aria-hidden':true,style:{position:'absolute',left:17,top:38,transform:'translateX(-50%)',zIndex:4,color:'#fff',fontSize:label.length>=10?5.5:label.length>=9?6:label.length>=8?7:label.length>=6?8:10,fontWeight:700,lineHeight:1,whiteSpace:'nowrap',textShadow:'-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000',pointerEvents:'none'},children:label}):null,Number.isSafeInteger(runningCount)&&runningCount>=2?jsx('span',{'data-running-count':true,title:activityLabel(runningCount,tr),'aria-hidden':true,style:{position:'absolute',left:26,bottom:0,zIndex:3,borderRadius:'50%',minWidth:17,height:17,lineHeight:'17px',textAlign:'center',fontSize:9,color:'var(--ui-text-primary)',background:'var(--ui-bg-elevated)',border:'1px solid var(--ui-stroke-secondary)',pointerEvents:'none'},children:'x'+runningCount}):null]})})
 }
 // Fixed legacy set: future supported adapters must remain visible after migration.
 const legacyMessagingSources=['telegram','discord','whatsapp','whatsapp_cloud','slack','signal','mattermost','matrix','email','sms','dingtalk','feishu','wecom','wecom_callback','weixin','bluebubbles','qqbot','yuanbao','line','google_chat','teams','irc','simplex']
-const defaultPreferences={hideOffline:false,showCron:false,developerMode:false,hiddenMessagingSources:[],hiddenProfiles:[],recentSessionCount:defaultRecentSessionCount}
+const defaultPreferences={hideOffline:false,showCron:false,showBotChat:false,developerMode:false,hiddenMessagingSources:[],hiddenProfiles:[],recentSessionCount:defaultRecentSessionCount}
 const profileVisible=(p,settings)=>!settings.hiddenProfiles.includes(p.name)&&(!settings.hideOffline||p.status!=='offline')
 function createPreferences(storage){
  let value=defaultPreferences,ready=false,error='',pending=false,version=0
  let observedSources=[],snapshot={...value,observedSources,ready,error,pending};const listeners=new Set()
  const emit=()=>{snapshot={...value,observedSources,ready,error,pending};for(const fn of listeners)fn()}
- const valid=x=>x&&typeof x.hideOffline==='boolean'&&typeof x.showCron==='boolean'&&(x.developerMode===undefined||typeof x.developerMode==='boolean')&&(x.hideMessaging===undefined||typeof x.hideMessaging==='boolean')&&(x.hiddenMessagingSources===undefined||Array.isArray(x.hiddenMessagingSources)&&x.hiddenMessagingSources.every(v=>typeof v==='string'&&v.length>0&&v.length<=256))&&Array.isArray(x.hiddenProfiles)&&x.hiddenProfiles.every(v=>typeof v==='string'&&v.length>0)
- Promise.resolve().then(async()=>{if(!storage?.get||!storage?.set)throw Error();const saved=await storage.get('display-settings-v1');if(saved!==undefined&&saved!==null){if(!valid(saved))throw Error();value={hideOffline:saved.hideOffline,showCron:saved.showCron,developerMode:saved.developerMode??false,hiddenMessagingSources:[...new Set(saved.hiddenMessagingSources??(saved.hideMessaging?legacyMessagingSources:[]))],hiddenProfiles:[...new Set(saved.hiddenProfiles)],recentSessionCount:normalizeRecentSessionCount(saved.recentSessionCount)}}ready=true;emit()}).catch(()=>{error={translationKey:'settings.readFailed'};emit()})
+ const valid=x=>x&&typeof x.hideOffline==='boolean'&&typeof x.showCron==='boolean'&&(x.showBotChat===undefined||typeof x.showBotChat==='boolean')&&(x.developerMode===undefined||typeof x.developerMode==='boolean')&&(x.hideMessaging===undefined||typeof x.hideMessaging==='boolean')&&(x.hiddenMessagingSources===undefined||Array.isArray(x.hiddenMessagingSources)&&x.hiddenMessagingSources.every(v=>typeof v==='string'&&v.length>0&&v.length<=256))&&Array.isArray(x.hiddenProfiles)&&x.hiddenProfiles.every(v=>typeof v==='string'&&v.length>0)
+ Promise.resolve().then(async()=>{if(!storage?.get||!storage?.set)throw Error();const saved=await storage.get('display-settings-v1');if(saved!==undefined&&saved!==null){if(!valid(saved))throw Error();value={hideOffline:saved.hideOffline,showCron:saved.showCron,showBotChat:saved.showBotChat??false,developerMode:saved.developerMode??false,hiddenMessagingSources:[...new Set(saved.hiddenMessagingSources??(saved.hideMessaging?legacyMessagingSources:[]))],hiddenProfiles:[...new Set(saved.hiddenProfiles)],recentSessionCount:normalizeRecentSessionCount(saved.recentSessionCount)}}ready=true;emit()}).catch(()=>{error={translationKey:'settings.readFailed'};emit()})
  return {get:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},observe:sources=>{if(JSON.stringify(observedSources)!==JSON.stringify(sources)){observedSources=sources;emit()}},save:async next=>{if(!ready||pending||!valid(next)||!Array.isArray(next.hiddenMessagingSources)||!recentSessionCounts.includes(next.recentSessionCount))return;pending=true;error='';emit();const n=++version;try{await storage.set('display-settings-v1',next);const saved=await storage.get('display-settings-v1');if(JSON.stringify(saved)!==JSON.stringify(next))throw Error();if(n===version)value=next}catch{error={translationKey:'settings.saveFailed'}}finally{pending=false;emit()}}}
 }
 function Settings({preferences}){
  const tr=useTranslator()
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
- const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||host.state.connectionId.get()!==connectionId||host.state.profile.get()!==profile)throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
- const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
+ const {connection:connectionId,profile,epoch,generation}=useActivityScope()
+ const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile,epoch,generation],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||!matchesGatewayScope(connectionId,profile,epoch,generation))throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
+ const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,showBotChat:settings.showBotChat,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
  const disabled=!settings.ready||settings.pending
  const description={fontSize:12,lineHeight:1.5,color:'var(--ui-text-secondary)',margin:'3px 0 0'}
  const toggle=(label,detail,checked,onChange)=>jsxs('div',{style:{display:'flex',gap:16,alignItems:'center',justifyContent:'space-between',padding:'12px 0'},children:[jsxs('div',{style:{minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:label}),jsx('p',{style:description,children:detail})]}),jsx('button',{type:'button',role:checked==='mixed'?'checkbox':'switch','aria-label':label,'aria-checked':checked,disabled,onClick:()=>onChange(checked==='mixed'||!checked),style:{position:'relative',flex:'0 0 auto',width:32,height:18,padding:0,border:0,borderRadius:9,cursor:disabled?'default':'pointer',background:checked?'var(--ui-accent)':'var(--ui-stroke-secondary)',opacity:disabled?0.55:1},children:jsx('span',{'aria-hidden':true,style:{position:'absolute',top:2,left:checked==='mixed'?9:checked?16:2,width:14,height:14,borderRadius:'50%',background:'var(--ui-bg-elevated)'}})})]})
@@ -1704,33 +2210,33 @@ function Settings({preferences}){
    return jsx('button',{type:'button',disabled,'aria-pressed':pressed,'aria-disabled':pressed||undefined,onClick:()=>{if(!pressed)save({recentSessionCount:count})},style:{...bulkStyle,...(pressed?{border:'1px solid var(--ui-accent)',background:'var(--ui-control-active-background)',fontWeight:600}:null)},children:count},count)
   })})
  ]})
- return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
+ return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
 }
-function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selectedRef}){
- const latest=useRef(null),inFlight=useRef(false),wake=useRef(null)
+function useRecentPrewarm({connection,profile,activation,generation,owners,ready,selectedRef,botChat=false}){
+ const latest=useRef(null),wake=useRef(null)
  React.useLayoutEffect(()=>{
   const client=sdk.queryClient,cache=client?.getQueryCache?.()
-  if(!profile||!rest||!client?.prefetchQuery||!client.getQueryState||!client.isFetching||!cache?.subscribe||typeof document==='undefined')return
-  const scope=[connection,profile,activation],prefix=['sessioncrew','recent',...scope]
+  if(!profile||!client?.prefetchQuery||!client.getQueryState||!client.isFetching||!cache?.subscribe||typeof document==='undefined')return
+  const scope=[connection,profile,activation,generation],prefix=['sessioncrew','recent',...scope]
   const attempted=new Set()
   let queue=null,timer=null,stopped=false
-  const atoms=[host.state.connectionId,host.state.profile]
-  const sameScope=()=>!stopped&&atoms[0].get()===connection&&atoms[1].get()===profile&&(activation===null||typeof sdk.gatewayActivationEpoch!=='function'||sdk.gatewayActivationEpoch()===activation)
-  const canRun=()=>sameScope()&&latest.current?.ready&&document.visibilityState==='visible'&&navigator.onLine!==false&&!selectedRef.current&&!inFlight.current&&!client.isFetching({queryKey:prefix})
+  const atoms=[host.state.connectionId,host.state.gatewayProfile]
+  const sameScope=()=>!stopped&&matchesGatewayScope(connection,profile,activation,generation)
+  const canRun=()=>sameScope()&&latest.current?.ready&&document.visibilityState==='visible'&&navigator.onLine!==false&&!selectedRef.current&&client.isFetching({queryKey:prefix.slice(0,2)})<recentWarmLimit
   const clear=()=>{clearTimeout(timer);timer=null}
-  async function next(){
+  function next(){
    timer=null
    if(!canRun())return
    while(queue.length){
     const name=queue.shift(),owner=latest.current.owners.get(name)
     if(!owner||attempted.has(name))continue
-    const queryKey=recentQueryKey(scope,owner),state=client.getQueryState(queryKey)
+    const query=recentQuery(scope,owner,botChat),state=client.getQueryState(query.queryKey)
     if(state&&(state.fetchStatus!=='idle'||state.dataUpdateCount||state.errorUpdateCount))continue
-    attempted.add(name);inFlight.current=true
-    try{
-     // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
-     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',rest),staleTime:recentStaleTime,retry:false,networkMode:'always'})
-    }finally{inFlight.current=false;wake.current?.()}
+    if(recentWarm(owner,botChat))continue
+    attempted.add(name)
+    // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
+    void client.prefetchQuery({...query,queryFn:()=>recentData(owner,'background',botChat),networkMode:'always'})
+    pump()
     return
    }
   }
@@ -1739,13 +2245,14 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
    if(queue===null&&sameScope()&&latest.current?.ready)queue=[...latest.current.owners.keys()]
    if(!queue?.length||!canRun()){clear();return}
    // Yield to browser and query callbacks; recheck guards on the next turn.
-   if(timer===null)timer=setTimeout(()=>void next(),0)
+   if(timer===null)timer=setTimeout(next,0)
   }
   wake.current=pump
   const unsubscribe=cache.subscribe(event=>{
    const key=event.query?.queryKey
-   if(event.type!=='updated'||!key||!prefix.every((part,i)=>key[i]===part))return
-   if(event.action?.type==='fetch')attempted.add(key[6])
+   // Requests of an earlier activation hold the same budget, so their end also frees a slot here.
+   if(event.type!=='updated'||key?.[0]!==prefix[0]||key[1]!==prefix[1])return
+   if(event.action?.type==='fetch'&&prefix.every((part,i)=>key[i]===part))attempted.add(key[prefix.length+1])
    pump()
   })
   const unwatch=atoms.map(atom=>atom.subscribe?.(()=>{if(!sameScope()){stopped=true;clear()}}))
@@ -1756,18 +2263,19 @@ function useRecentPrewarm({connection,profile,activation,owners,ready,rest,selec
    document.removeEventListener('visibilitychange',pump)
    window.removeEventListener('online',pump);window.removeEventListener('offline',pump)
   }
- },[connection,profile,activation,rest,selectedRef])
+ },[connection,profile,activation,generation,selectedRef,botChat])
  React.useLayoutEffect(()=>{latest.current={owners,ready};wake.current?.()})
 }
-function Rail({storage,rest,preferences,lastQuotes}){
+function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
  const tr=useTranslator()
- const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.profile)
+ const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.gatewayProfile)
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const completion=useCompletion(storage,rest,connectionId,profile,settings.showCron,settings.hiddenMessagingSources,preferences)
- const activityScopeNow=useActivityScope(),[office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow)
+ const activityScopeNow=useActivityScope(),push=useStatusPush(subscribeStatus,activityScopeNow)
+ const completion=useCompletion(storage,rest,activityScopeNow,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat,push)
+ const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow,push)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
-  if(activity&&(activity.working||activity.background.length||activity.waiting)){
+  if(activity&&!activity.live&&Array.isArray(activity.background)&&(activity.working||activity.background.length||activity.waiting)){
    fenceAt(idleFences,name,activity.observedAt)
    if(idleStarts.get(name)?.sampledAt<=activity.observedAt)idleStarts.delete(name)
    fenceAt(estimateFences,name,activity.observedAt)
@@ -1795,16 +2303,16 @@ function Rail({storage,rest,preferences,lastQuotes}){
  useEffect(()=>{select(null)},[connectionId,profile,select])
  useEffect(()=>{
   // Observe transitions even if React batches a switch away and back.
-  const atoms=[host.state.connectionId,host.state.profile]
+  const atoms=[host.state.connectionId,host.state.gatewayProfile]
   let scope=atoms.map(atom=>atom.get())
   const check=()=>{const next=atoms.map(atom=>atom.get());if(next.some((value,i)=>value!==scope[i])){scope=next;select(null)}}
   const dispose=atoms.map(atom=>atom.subscribe?.(check))
   return()=>{dispose.forEach(fn=>fn?.());selectionEpoch.current++}
  },[select])
- const routes=useQuery({queryKey:['sessioncrew','routes',connectionId,profile,routeGeneration,activation],queryFn:()=>typeof host.profileRoutes==='function'?bounded(()=>host.profileRoutes(),'common.routeLookup'):Promise.resolve(null),enabled:!!profile,retry:false})
+ const routes=useQuery({queryKey:['sessioncrew','routes',connectionId,profile,routeGeneration,activation,activityScopeNow.generation],queryFn:async()=>{const data=await bounded(()=>host.profileRoutes(),'common.routeLookup');if(!matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation))throw new LocalizedError('errors.connectionChanged');return data},enabled:!!profile,retry:false})
  const liveRoutes=useRef(null)
  React.useLayoutEffect(()=>{liveRoutes.current=routes.isSuccess?{connectionId,profile,data:routes.data}:null},[connectionId,profile,routes.isSuccess,routes.data])
- const q=useQuery({queryKey:['sessioncrew','roster',connectionId,profile],queryFn:async()=>{
+ const q=useQuery({queryKey:['sessioncrew','roster',connectionId,profile,activation,activityScopeNow.generation],queryFn:async()=>{
   const result=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList')
   if(!Array.isArray(result?.profiles)) throw new Error('Invalid profile response')
   const rows=await Promise.all(result.profiles.map(async p=>{
@@ -1812,11 +2320,25 @@ function Rail({storage,rest,preferences,lastQuotes}){
    try {const asset=await bounded(()=>host.request('profiles.get_asset',{name:p.name,asset:'avatar'}),'common.avatar');if(asset?.found&&typeof asset.data==='string'&&/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(asset.data)) avatar=asset.data} catch {}
    return {...p,avatar}
   }))
-  if(host.state.connectionId.get()!==connectionId || host.state.profile.get()!==profile) throw new Error('Connection changed')
+  if(!matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation))throw new LocalizedError('errors.connectionChanged')
   return rows
  },enabled:!!profile,retry:false})
- const profiles=(q.data??[]).filter(p=>typeof p.name==='string').map((p,index)=>{
-  const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data]);const row=office.rows.get(p.name),base=railStatus(row)
+ const protocol=office.protocol??(completion.version===2?1:3),v3=protocol===3,collapse=office.confirmedV3||completion.version===3
+ const projectionHistory=useRef(new Map()),nextProjections=new Map()
+ React.useLayoutEffect(()=>{projectionHistory.current=nextProjections})
+ const profileRows=(q.data??[]).filter(p=>typeof p.name==='string'),representatives=new Map()
+ const targetFor=name=>{try{return routeFor(name,connectionId,routes.data).targetProfile}catch{return name}}
+ if(collapse)for(const p of profileRows){const target=targetFor(p.name);if(!representatives.has(target)||p.name===target)representatives.set(target,p.name)}
+ const profiles=profileRows.filter(p=>!collapse||representatives.get(targetFor(p.name))===p.name).map((p,index)=>{
+  const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data,protocol])
+  if(v3){
+   const target=targetFor(p.name),row=office.rows.get(target),now=Date.now(),skipOwnerReads=rowDecides(row,now)||office.awaitsRow(target),sample=activityMap[attentionKey]?.activity
+   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target),push?PUSH_EVIDENCE_TTL:STATUS_TTL)
+   nextProjections.set(attentionKey,projection)
+   const statusReason=projection.status==='unknown'?office.reason??office.invalidOwners.get(target)??(row?'backendUnknown':'missing'):projection.status==='online_unobserved'?'onlineUnobserved':null
+   return {...p,index,target,attentionKey,...projection,projection,skipOwnerReads,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
+  }
+  const row=office.rows.get(p.name),base=railStatus(row)
   const evidence=activityMap[attentionKey],activity=evidence?.activity,waiting=activity?.waiting===true,background=activity?.background||[],working=activity?.working===true
   const idleAllowed=base==='idle'||base==='online_unobserved'&&(row.status_observation==='fresh_shared_gateway_no_observed_owner_work'||recentWork(row))
   const proof=row?.oneshotProof,now=Date.now()
@@ -1850,38 +2372,34 @@ function Rail({storage,rest,preferences,lastQuotes}){
   }
   const aRank=order(a),rank=aRank-order(b);if(rank)return rank
   const attention=p=>p.waiting?0:p.unread?1:2,attentionRank=attention(a)-attention(b);if(attentionRank)return attentionRank
+  // Reading a profile's unread completion counts as recent attention: it moves up like newly idle.
   if(aRank===statusOrder.idle){const when=p=>Math.max(p.idleSince||0,completion.clearedAt(p.name)||0),x=when(a),y=when(b);if(x!==y)return y-x}
   return a.index-b.index
  })
  const routeStatus=routes.isPending?(routes.fetchStatus==='fetching'?'loading':tr('common.connectionNotReady')):routes.isError?tr('errors.routeLoadFailure',localizeError(errorMessage(routes.error,tr)||tr('errors.unknown'))):''
  const destinations=new Map(profiles.map(p=>{
   if(routeStatus)return [p.name,{owner:null,phase:routeStatus}]
-  try{return [p.name,{owner:{connectionId,name:p.name,route:routeFor(p.name,connectionId,profile,routes.data)},phase:''}]}
+  try{return [p.name,{owner:{connectionId,name:p.name,route:routeFor(p.name,connectionId,routes.data)},phase:''}]}
   catch(e){return [p.name,{owner:null,phase:errorMessage(e,tr)}]}
  }))
- const warmOwners=new Map()
- for(const [name,{owner}] of destinations){
-  if(!owner)continue
-  const supported=typeof owner.route==='string'?name===profile&&typeof host.request==='function':typeof host.requestProfile==='function'
-  if(supported)warmOwners.set(name,owner)
- }
- useRecentPrewarm({connection:connectionId,profile,activation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',rest,selectedRef})
+ const warmOwners=new Map([...destinations].filter(([,d])=>d.owner).map(([name,d])=>[name,d.owner]))
+ useRecentPrewarm({connection:connectionId,profile,activation,generation:activityScopeNow.generation,owners:warmOwners,ready:settings.ready&&q.isSuccess&&q.fetchStatus==='idle'&&routes.isSuccess&&routes.fetchStatus==='idle',selectedRef,botChat:settings.showBotChat===true})
  if(q.isPending) return jsx('p',{children:q.fetchStatus==='idle'?tr('common.connectionNotReady'):tr('settings.loadingProfiles')})
  if(q.isError) return jsxs('div',{children:[jsx('p',{children:tr('settings.profilesUnknown')}),jsx('button',{onClick:()=>q.refetch(),children:tr('common.retry')})]})
  if(!q.data?.length) return jsx('p',{children:tr('settings.noProfiles')})
  const completionError=completion.error||(completion.coverageReady&&profiles.some(p=>!completion.covers(p.name))?tr('completion.profilePartial'):null)
  const lastStatus=office.reason&&office.lastSuccessAt?tr('status.railReason.lastSuccess',new Date(office.lastSuccessAt).toLocaleString()):''
- return jsxs('div',{style:{height:'100%',minHeight:0,display:'flex',flexDirection:'column'},children:[jsxs('div',{'data-profile-rail':true,'aria-label':'SessionCrew',style:{...s.rail,gap:profileRailGap(settings.developerMode),height:'auto',flex:'1 1 auto',minHeight:0,width:'100%',position:'relative',alignItems:'flex-start',overflowX:'hidden',scrollbarWidth:'none'},children:[jsx('style',{children:'[data-profile-rail]::-webkit-scrollbar{display:none}'+avatarContextCss}),...profiles.map(p=>{
-  const name=displayName(p),activity=completion.activityFor(p.name),metadata=completion.childMetadataFor(p.name),metadataLabel=metadata?.presentation_count?tr('activity.childDisclaimer'):'',epoch=selectionEpoch.current,selectionKey=JSON.stringify([connectionId,profile,p.name]),active=selected?.key===selectionKey,compact=active&&selected.mode!=='panel',quick=compact&&selected.mode==='quick'
+ return jsx(StatusPushContext.Provider,{value:push,children:jsxs('div',{style:{height:'100%',minHeight:0,display:'flex',flexDirection:'column'},children:[jsxs('div',{'data-profile-rail':true,'aria-label':'SessionCrew',style:{...s.rail,gap:profileRailGap(settings.developerMode),height:'auto',flex:'1 1 auto',minHeight:0,width:'100%',position:'relative',alignItems:'flex-start',overflowX:'hidden',scrollbarWidth:'none'},children:[jsx('style',{children:'[data-profile-rail]::-webkit-scrollbar{display:none}'+avatarContextCss}),...profiles.map(p=>{
+  const name=displayName(p),activity=v3?null:completion.activityFor(p.name),metadata=v3?{children:p.children,presentation_count:p.childCount}:completion.childMetadataFor(p.name),metadataLabel=(v3?p.childCount:metadata?.presentation_count)?tr('activity.childDisclaimer'):'',epoch=selectionEpoch.current,selectionKey=JSON.stringify([connectionId,profile,p.name]),active=selected?.key===selectionKey,compact=active&&selected.mode!=='panel',quick=compact&&selected.mode==='quick'
   const statusDetail=p.statusReason&&(p.statusReason==='onlineUnobserved'?tr('status.onlineUnobserved'):tr('status.railReason.'+p.statusReason))
   const statusDetails=[statusDetail,p.statusReason===office.reason?lastStatus:''].filter(Boolean)
   const activityDetail=activity?activityLabel(activity.observed_active_count,tr):''
-  const isCurrent=()=>selectedRef.current?.key===selectionKey&&selectionEpoch.current===epoch&&host.state.connectionId.get()===connectionId&&host.state.profile.get()===profile
+  const isCurrent=()=>selectedRef.current?.key===selectionKey&&selectionEpoch.current===epoch&&matchesGatewayScope(connectionId,profile,activation,activityScopeNow.generation)
   const recentIsCurrent=()=>isCurrent()&&isSelectionScopeCurrent()
   const getLiveOwner=destination=>{
    const live=liveRoutes.current
    if(!isCurrent()||!live||live.connectionId!==connectionId||live.profile!==profile)return null
-   try{const owner={connectionId,name:p.name,route:routeFor(p.name,connectionId,profile,live.data)};return launchDestination(owner)===destination?owner:null}catch{return null}
+   try{const owner={connectionId,name:p.name,route:routeFor(p.name,connectionId,live.data)};return launchDestination(owner)===destination?owner:null}catch{return null}
   }
   const isLaunching=()=>isCurrent()&&launchEpoch.current===epoch
   const beginLaunch=()=>{
@@ -1900,14 +2418,30 @@ function Rail({storage,rest,preferences,lastQuotes}){
   }}
   const preserveFocus=e=>{const next=selectedRef.current;if(next&&(next.key!==selectionKey||selectionEpoch.current!==epoch))e.preventDefault()}
   return jsx(RailItem,{working:p.status==='working',selected:active,clock,identity:JSON.stringify([connectionId,p.name]),children:jsx(GuardedPopover,{active,compact,isLaunching,onOpenChange:open=>{if(statusDialog.current||!open&&(dialogActive.current||rowLayer.current?.target.owner.name===p.name))return;if(open)select(selectionKey);else if(isCurrent())select(null)},children:(avatarRef,contentRef,onCloseAutoFocus,parentContentRef)=>[
-   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
+   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,skipOwnerReads:p.skipOwnerReads,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
    compact?jsx(PopoverContent,{ref:contentRef,variant:'menu','aria-label':name,'data-avatar-context':true,onCloseAutoFocus:preserveFocus,side:'right',align:'center',style:{width:'max-content',minWidth:'9rem',maxWidth:'calc(100vw - 24px)'},children:jsx(Recent,{owner,phase,completion,settings,menu:{owner:{name:p.name,connectionId},quickOpens:quick?quickOpens.current:null,isCurrent:()=>!!parentContentRef.current&&recentIsCurrent(),getLiveOwner,getSettings:preferences.get},onOpened:()=>{if(recentIsCurrent())select(null)}},selected.mode)},'menu'):
    jsxs(PopoverContent,{ref:contentRef,onFocusOutside:e=>{if(isLaunching())e.preventDefault()},onInteractOutside:e=>{if(dialogActive.current||statusDialog.current||rowLayer.current)e.preventDefault()},onCloseAutoFocus:e=>{onCloseAutoFocus(e);preserveFocus(e)},side:'right',align:'center',collisionPadding:0,style:{...s.bubble,boxSizing:'border-box',position:'relative',padding:'min(16px, 5vh) 16px',maxHeight:projectOwner===selectionKey?primaryWithProjectsHeight:primaryViewportHeight},children:[
-    jsxs('div',{style:{display:'flex',gap:11,alignItems:'flex-start',minWidth:0,flexShrink:0},children:[jsx(p.avatar?'img':'span',{'data-panel-avatar':true,style:{...s.avatar,boxSizing:'border-box',flex:'none',borderColor:statusColor[p.status]},...(p.avatar?{src:p.avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})}),jsxs('div',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{display:'block',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0,marginRight:14,fontSize:14,lineHeight:'20px'},children:name}),jsx(StatusQuote,{storage,ownerKey:'status:'+JSON.stringify([connectionId,p.name]),status:p.status,statusDialog,statusRefresh:office.statusRefresh,lastQuotes},JSON.stringify([epoch,activityScopeNow.generation,activation]))]})]}),
+    jsxs('div',{style:{display:'flex',gap:11,alignItems:'flex-start',minWidth:0,flexShrink:0},children:[jsx(p.avatar?'img':'span',{'data-panel-avatar':true,style:{...s.avatar,boxSizing:'border-box',flex:'none',borderColor:statusColor[p.status]},...(p.avatar?{src:p.avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})}),jsxs('div',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{display:'block',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0,marginRight:14,fontSize:14,lineHeight:'20px'},children:name}),jsx(ClockedStatusQuote,{storage,ownerKey:'status:'+JSON.stringify([connectionId,p.name]),status:p.status,statusDialog,lastQuotes},JSON.stringify([epoch,activityScopeNow.generation,activation]))]})]}),
     jsx('button',{type:'button','aria-label':tr('common.closePanel'),onClick:()=>select(null),style:{...s.button,position:'absolute',top:5,right:5,width:22,height:22,display:'grid',placeItems:'center',border:0,fontSize:20,lineHeight:1,padding:0},children:'×'}),
-    active?jsx(Recent,{owner,phase,completion,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
+    active?jsx(Recent,{owner,phase,completion,projection:p.projection,protocol,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
     active?jsx(Launchers,{parentContentRef,owner,ownerName:name,isCurrent,getLiveOwner,isLaunching,beginLaunch,onDismiss:()=>{if(owner&&getLiveOwner(launchDestination(owner)))select(null)},createdProjects,unknownProjects,dialogActive,statusDialog,rowLayer,rowChanges,refreshRowChanges,projectOpen:projectOwner===selectionKey,setProjectOpen:open=>setProjectOwner(open?selectionKey:null),onOpened:()=>{if(isCurrent())select(null)},pending},'launch:'+JSON.stringify([connectionId,p.name,owner?.route])):null
    ]},'panel')]})},p.name)
- })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})
+ })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})})
 }
-export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register(ctx){pluginI18n=typeof ctx.i18n?.register==='function'&&typeof ctx.i18n?.t==='function'?ctx.i18n:null;pluginI18n?.register(messages);const rest=typeof ctx.rest==='function'?(path,opts)=>ctx.rest(path,opts):null;const preferences=createPreferences(ctx.storage),lastQuotes=new Map();ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})});ctx.register({id:'rail',area:'panes',title:'SessionCrew',data:{placement:'left',dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px'},render:()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes})})})})}}
+export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register(ctx){
+ pluginI18n=typeof ctx.i18n?.register==='function'&&typeof ctx.i18n?.t==='function'?ctx.i18n:null;pluginI18n?.register(messages)
+ const rest=typeof ctx.rest==='function'?(path,opts)=>ctx.rest(path,opts):null
+ const subscribeStatus=typeof ctx.onEvent==='function'?ctx.onEvent.bind(ctx):typeof host.onEvent==='function'?host.onEvent.bind(host):null
+ const preferences=createPreferences(ctx.storage),lastQuotes=new Map()
+ ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})})
+ // ⌘B folds everything left of the main column, and only placement 'main' is exempt; but 'main' also accepts
+ // dragged sessions. So the rail is 'main' only while the native list is off screen, and 'left' otherwise.
+ // As a lone main pane it would gain a tab strip and answer ⌘W (which disables the plugin): veto both.
+ // `order` keeps the workspace first (the host anchors adoption on the first main pane), and one `render`
+ // reference keeps the rail mounted across re-registration.
+ const renderRail=()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribeStatus})})})
+ const registerRail=placement=>ctx.register({id:'rail',area:'panes',title:'SessionCrew',order:1000,data:{placement,headerVeto:true,uncloseable:true,dock:{pane:'workspace',pos:'left'},width:'80px',minWidth:'80px',maxWidth:'80px'},render:renderRail})
+ const nativeList=typeof host.paneVisibility==='function'?host.paneVisibility('sessions'):null
+ registerRail(nativeList?.get()?'left':'main')
+ if(nativeList){let shown=nativeList.get();const stop=nativeList.subscribe(()=>{const next=nativeList.get();if(next===shown)return;shown=next;registerRail(next?'left':'main')});ctx.onDispose?.(stop)}
+}}

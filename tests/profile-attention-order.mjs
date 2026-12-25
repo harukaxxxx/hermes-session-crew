@@ -11,7 +11,7 @@ const names=['plain','dot','hand','both','idle-old','idle-new','working','office
 const routes=names.map(profile=>({connectionId:'conn',mode:'remote',profile,targetProfile:profile}))
 const active=Object.fromEntries(names.map(n=>[n,[]]))
 const record=n=>({id:n,session_key:n,source:'cli',status:'waiting'})
-const host={state:{gateway:atom('open'),connectionId:atom('conn'),profile:atom('default')},profiles:{list:async()=>({profiles:names.map(name=>({name}))})},profileRoutes:async()=>routes,request:async()=>({found:false}),requestProfile:async(r,m)=>m==='session.active_list'?{sessions:structuredClone(active[r.profile])}:m==='session.list'?{sessions:[]}:{projects:[]}}
+const host={state:{gateway:atom('open'),connectionId:atom('conn'),gatewayProfile:atom('default')},profiles:{list:async()=>({profiles:names.map(name=>({name}))})},profileRoutes:async()=>routes,request:async()=>({found:false}),requestProfile:async(r,m,p)=>m==='session.active_list'?{sessions:structuredClone(active[r.profile])}:m==='session.list'?{scope:p.scope,sessions:[]}:{projects:[]}}
 let saved={};const storage={get:async k=>saved[k],set:async(k,v)=>{saved[k]=structuredClone(v)}}
 const snapshot={version:2,source_root:'default',source_id:'source',server_epoch:'epoch',profiles:names.map(profile=>({profile,status:'ok',database_id:'db-'+profile,high_water:0,truncated:false,rows:[]}))}
 const status=names.map(profile=>({profile,online:profile!=='offline',state:profile==='working'?'working':profile==='office-wait'?'waiting':'idle',idle_since:profile==='idle-new'?50:profile==='idle-old'?10:20}))

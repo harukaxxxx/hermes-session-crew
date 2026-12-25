@@ -91,7 +91,15 @@ async function verifyIdleScrollbar(page,list,cue,recent,dialogs){
  });
  assert.equal(await list.evaluate(e=>e.matches(':hover')),false);
  assert.equal(await list.evaluate(e=>e.scrollTop),0);
- const thumb=cue.locator('[data-project-scroll-thumb]'),box=await cue.boundingBox(),thumbBox=await thumb.boundingBox();
+ const thumb=cue.locator('[data-project-scroll-thumb]');
+ // Wait for the nested popover to finish positioning before choosing screenshot coordinates.
+ await thumb.waitFor();
+ await thumb.evaluate(e=>new Promise(resolve=>{
+  let previous;
+  const settle=()=>{const {x,y,width,height}=e.getBoundingClientRect(),next=[x,y,width,height].join(',');if(next===previous)resolve();else{previous=next;requestAnimationFrame(settle)}};
+  requestAnimationFrame(settle);
+ }));
+ const box=await cue.boundingBox(),thumbBox=await thumb.boundingBox();
  const x=Math.floor(thumbBox.x+thumbBox.width/2),top=Math.floor(thumbBox.y+thumbBox.height/2),bottom=Math.floor(box.y+box.height-5);
  const expectedHeight=await list.evaluate(e=>Math.max(18,e.clientHeight**2/e.scrollHeight));
  assert.ok(Math.abs(thumbBox.height-expectedHeight)<=1/64);

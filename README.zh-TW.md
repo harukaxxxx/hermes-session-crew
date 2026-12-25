@@ -21,9 +21,9 @@ SessionCrew 是一個 Hermes Desktop 插件，讓你在一個側邊面板查看�
 
 ## 安裝與需求
 
-SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要。backend 需要 [`plugin.yaml`](plugin.yaml) 列出的 `ruamel.yaml` 依賴，以及提供所需公開插件 API 的 Hermes 環境。受控測試的最低版本為 Hermes 0.23.0（`requires_hermes: >=0.23.0`）；受控相容與 owner 路由測試不代表已完成 live 路由驗收。Catalog 收錄仍須通過官方 CI 與維護者審查。
+SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要。backend 需要 [`plugin.yaml`](plugin.yaml) 列出的 `ruamel.yaml` 依賴，以及提供所需公開插件 API 的 Hermes 環境。最低需求為 Hermes 1.0.8（`requires_hermes: >=1.0.8`）；受控相容與 owner 路由測試不代表已完成 live 路由驗收。Catalog 收錄仍須通過官方 CI 與維護者審查。
 
-插件 ID 為 `sessioncrew`。請參照 [Hermes 插件安裝說明](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins)，檢視並安裝本倉庫的插件套件。安裝後需在 Desktop **Capabilities → Plugins** 啟用 SessionCrew 介面，並在需要提供資料的各 profile 分別啟用本插件的 backend；只啟用介面不足以提供 backend 資料。
+插件 ID 為 `sessioncrew`。請參照 [Hermes 插件安裝說明](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins)，檢視並安裝本倉庫的插件套件。安裝後需在 **Hermes Market → Plugins**（舊版介面為 **Capabilities → Plugins**）啟用 SessionCrew 介面，並在需要提供資料的各 profile 分別啟用本插件的 backend；只啟用介面不足以提供 backend 資料。
 
 ## 基本使用
 
@@ -36,10 +36,12 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 
 ## 資料與權限
 
-- backend 會依已授權的 profile 讀取 Hermes 資料根中的 profile 設定、狀態與工作階段中繼資料，以顯示名稱、狀態和完成提醒。完成快照不讀取對話訊息內容；對話與專案清單則透過 Hermes 的介面取得。
+- backend 會依已授權的 profile 讀取 Hermes 資料根中的 profile 設定、狀態與工作階段中繼資料，以顯示名稱、狀態和完成提醒。完成快照不讀取對話訊息內容；對話與專案清單則透過 Hermes 的介面取得。最近工作階段使用原生 picker 中繼資料的活動時間排序；該介面也可能回傳預覽與最後回覆，SessionCrew 不顯示、不寫入查詢快取，也不轉送這些文字。
 - 資料夾選擇器從 gateway 的 Hermes 資料根開始，但可以瀏覽該程序有權存取的其他絕對路徑，並在可寫入位置建立資料夾。它會揭露資料夾名稱，不是限定於 Hermes 根目錄的沙箱；不讀取檔案內容、不跟隨 symbolic link。目前僅實作 POSIX 路徑。
 - 顯示設定、短句與完成提醒紀錄保存在目前 client 的插件儲存空間，不會自動跨裝置同步。連線切換或重新載入後會重新建立完成觀察基準，不回補中斷期間的完成。
-- 在 Linux 上，backend 會讀取 `/proc/self/ns/pid`，並可能查詢程序存活狀態與啟動時間，以判斷 lease 狀態；資訊不可用時視為未知。在 POSIX 系統上，`dashboard/waiting_status.py` 的較早探測不可用時，可能以子行程執行 `ps`（`subprocess.run(['ps', '-o', 'state=', '-p', str(pid)], ...)`，採 Python 預設 `shell=False`），盡力檢查 zombie 狀態；此操作不啟動 shell。
+- 狀態觀察需逐一 profile 以 `observe_status` 插件設定開啟（預設關閉）。開啟後，agent 端插件會註冊八個 hook（`pre_llm_call`、`on_session_end`、`on_session_prompt`、`on_session_prompt_settled`、`on_human_input_request`、`on_human_input_resolved`、`subagent_start`、`subagent_stop`），只在該 profile 的 `plugin-data/sessioncrew/status-v1.sqlite3` 記錄 session ID、雜湊後的回合／提示／子代理識別碼、事件種類、結果與時間。不保存提示內容、工具參數、目標、模型輸出或 token。紀錄會自動過期（進行中的證據在數分鐘內過期，完成紀錄最多保留 24 小時）。即使沒有新寫入，讀取時也不會回傳過期的完成紀錄；下次寫入時會移除這些資料。關閉觀察後不再新增狀態事件，既有紀錄仍照原期限保留。backend 讀取已發現 profile 的紀錄，並搭配 Hermes 公開的唯讀 persistence reader 與 gateway liveness API，不直接查詢 Hermes 的資料表。
+- 已開啟觀察且紀錄可信、完整的 profile，由 backend 直接判定工作中、等待或閒置，前端採用這個結果，不再查詢該 profile。遇到沒有寫入結束時間的紀錄，backend 會用 Hermes 的 session turn lease 判斷：仍持有 lease 的工作不論執行多久都算進行中，沒有 lease 的工作在五分鐘後視為結束。無法讀取 lease 狀態時，不會據此判定閒置。其他 profile 則由前端改查原生即時工作階段與子代理清單；兩者的資料都必須齊全，而且即時清單為空時，只有在紀錄可信時才視為閒置，因為 Hermes 會從清單移除未檢視的閒置工作階段。為確認觀察設定仍然有效，backend 與 hook 會讀取各 profile 的 `config.yaml`，但只使用 `sessioncrew` 是否啟用與 `observe_status` 的值；修改其他設定不影響閒置判定。背景工作資訊不完整不會單獨阻擋閒置；實際觀察到的背景工作仍會顯示為等待。gateway 能推送時，hook 寫入後會傳送不含資料的更新提示；未送達時仍可透過輪詢更新。
+- 為判斷等待送達的背景工作，backend 可能讀取 profile 的 `processes.json` 檢查點，並查詢程序存活狀態與啟動時間；資訊不可用時視為未知。
 - 使用專案點子生成功能時，專案名稱會送至所選 profile 的模型；網路與資料處理取決於該 profile 的模型供應商設定。插件不自行讀取憑證、不執行 shell、不另開 HTTP listener、不自我更新，也沒有遙測。Hermes 本身可能按需啟動 profile plugin-host 子行程。
 
 ## 限制
@@ -47,7 +49,7 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 - 訊息平台提供個別顯示控制與「全部顯示／全部隱藏」快捷操作；同一份用戶端設定跨 profile 與連線共用，同時套用於泡泡及未讀紅點。「近期觀察到的平台」取自成功的近期工作階段查詢及可用的完成快照列（包含截斷的快照），不代表已連線平台清單；其餘支援平台收在「其他平台」。預設全部顯示，舊版全部隱藏設定會保留原先隱藏的來源。未讀紀錄會保留，重新顯示平台後提醒恢復。未知、缺少、衝突或未辨識來源會保守顯示，不依標題猜測。明確操作「全部已讀」仍包含隱藏紀錄；執行與等待狀態不受影響。
 
 - 狀態與活動數量是有限範圍的觀察；未知或未觀察到活動不等於沒有工作。
-- 列狀態需要連線正常、同名且唯一的 owner route，以及符合 authority 形狀的 `session.active_list`：ID 等於 `session_key`，非空 `source` 與唯一歸屬的資料庫紀錄一致。受檢查 Hermes 版本的 authority 由持久 live entry 產生此形狀；跨 profile 的舊版列表沒有 `source`，即使 fallback ID 等於 key 也不足以證明。這是版本限定的形狀檢查，並非 producer 明確認證。嚴格 inventory 遇到不支援的 profile 項目或無法讀取的資料庫即不顯示；重複 ID、source 或 owner 不符、紀錄缺失、資料過期或請求失敗亦不顯示。不推測 lineage 別名。`subagent.roster` 背景工作僅在已識別且非等待的 active 列顯示；starting 本身不是執行中。這些觀察不涵蓋所有原生狀態或背景工作，尚未 live 驗證。
+- 由 backend 直接判定的 profile，列狀態也取自同一份結果。其他情況下，列狀態需要連線正常、同名且唯一的 owner route，以及符合 authority 形狀的 `session.active_list`：ID 等於 `session_key`，非空 `source` 與唯一歸屬的資料庫紀錄一致。受檢查 Hermes 版本的 authority 由持久 live entry 產生此形狀；跨 profile 的舊版列表沒有 `source`，即使 fallback ID 等於 key 也不足以證明。這是版本限定的形狀檢查，並非 producer 明確認證。嚴格 inventory 遇到不支援的 profile 項目或無法讀取的資料庫即不顯示；重複 ID、source 或 owner 不符、紀錄缺失、資料過期或請求失敗亦不顯示。不推測 lineage 別名。`subagent.roster` 背景工作僅在已識別且非等待的 active 列顯示；starting 本身不是執行中。這些觀察不涵蓋所有原生狀態或背景工作，尚未 live 驗證。
 - 對話清單不是跨來源的完整時間排序，且受後端回傳數量與權限限制。
 - 完成提醒不是可重播的事件日誌；來源截斷、無法讀取或連線中斷時可能漏報。⚠️ 提示來源出錯時可手動重試。
 - 隱藏 Cron 時，已確認來自 Cron 的完成不計入 profile 紅點，但不會標記已讀；重新顯示後提醒會恢復。已確認的 `oneshot` 完成不計入 profile 或工作階段列紅點，且不受該設定影響；未讀紀錄與明確確認操作仍保留。來源未知或衝突時保守保留紅點。舊 backend 若未提供工作階段來源，更新並重新載入 backend 前無法篩除這些提醒。「全部已讀」仍包含所選 profile 的已知 Cron 與 oneshot 完成。

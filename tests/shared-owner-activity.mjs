@@ -10,11 +10,11 @@ const gateway=atom('open'),epoch=atom(1),route={connectionId:'conn',mode:'remote
 const outsideId='off-page',recentIds=['one','two','three','filler-1','filler-2','filler-3','filler-4','filler-5','filler-6',outsideId]
 let office={profile:'alpha',online:true,state:'working',status_observation:'recent_session_activity'},owners={one:'alpha',[outsideId]:'alpha'},sources={one:'cli',[outsideId]:'cli'},roster=[]
 const names=['alpha','beta']
-const host={state:{gateway,connectionId:atom('conn'),profile:atom('default')},profiles:{list:async()=>({profiles:names.map(name=>({name}))})},profileRoutes:async()=>names.map(name=>({...route,profile:name,targetProfile:name})),request:async()=>({found:false}),requestProfile:async(r,m)=>{calls.push(m);if(r.profile!=='alpha')return {sessions:[]};return m==='session.active_list'?{sessions:structuredClone(active)}:m==='subagent.roster'?{sessions:structuredClone(roster)}:m==='session.list'?{sessions:recentIds.map(id=>({id,title:id,source:'cli'}))}:{projects:[]}}}
+const host={state:{gateway,connectionId:atom('conn'),gatewayProfile:atom('default')},profiles:{list:async()=>({profiles:names.map(name=>({name}))})},profileRoutes:async()=>names.map(name=>({...route,profile:name,targetProfile:name})),request:async()=>({found:false}),requestProfile:async(r,m,p)=>{calls.push(m);if(m==='session.list')return {scope:p.scope,sessions:p.scope==='stored'&&r.profile==='alpha'?recentIds.map(id=>({id,title:id,source:'cli'})):[]};if(r.profile!=='alpha')return {sessions:[]};return m==='session.active_list'?{sessions:structuredClone(active)}:m==='subagent.roster'?{sessions:structuredClone(roster)}:{projects:[]}}}
 let statusReads=0,holdStatus
 let betaOffice
 const snapshot={version:2,source_root:'default',source_id:'source',server_epoch:'epoch',profiles:names.map(profile=>({profile,status:'ok',database_id:'db-'+profile,high_water:0,truncated:false,rows:[]}))}
-const rest=async(p,opts)=>p==='/status'?(++statusReads,holdStatus?holdStatus(office):[office,...(betaOffice?[betaOffice]:[])]):p==='/recent-activity'?{profile:'alpha',activity:Object.fromEntries(recentIds.map((id,i)=>[id,recentIds.length-i]))}:p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,owners[id]])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,sources[id]]))}:structuredClone(snapshot)
+const rest=async(p,opts)=>p==='/status'?(++statusReads,holdStatus?holdStatus(office):[office,...(betaOffice?[betaOffice]:[])]):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,owners[id]])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,sources[id]]))}:structuredClone(snapshot)
 const useValue=a=>React.useSyncExternalStore(a.subscribe,a.get,a.get)
 const sdk={host,useValue,useGatewayActivationEpoch:()=>useValue(epoch),gatewayActivationEpoch:epoch.get,useQuery,...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const o=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(o),function(){for(const [k,v] of Object.entries(o))this.setExport(k,v)})});await mod.evaluate()
@@ -96,7 +96,7 @@ try{
  const establish=async()=>{await start();await finish();await until(()=>timer()==='0h0m')}
  for(const [scope,change,restore] of [
   ['connection',()=>host.state.connectionId.set('elsewhere'),()=>host.state.connectionId.set('conn')],
-  ['profile',()=>host.state.profile.set('elsewhere'),()=>host.state.profile.set('default')],
+  ['profile',()=>host.state.gatewayProfile.set('elsewhere'),()=>host.state.gatewayProfile.set('default')],
   ['epoch',()=>epoch.set(2),()=>{}],
   ['gateway generation',()=>gateway.set('closed'),()=>gateway.set('open')],
  ]){

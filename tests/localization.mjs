@@ -1,4 +1,4 @@
-import {activityResponse} from './recent-activity-fixture.mjs'
+import {sessionListFixture} from './session-list-fixture.mjs'
 // Controlled React/SDK fixture: no installation, gateway or live Desktop.
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -18,8 +18,8 @@ const change=async next=>React.act(async()=>{locale=next;for(const fn of listene
 const translate=(current,key,...args)=>{const get=locale=>key.split('.').reduce((node,part)=>node?.[part],bundles?.[locale]);const value=get(current)??get('en');return typeof value==='function'?value(...args):typeof value==='string'?value:key}
 const i18n={register:b=>{bundles=b},t:(key,...args)=>translate('en',key,...args)}
 const atom=value=>({get:()=>value,subscribe:()=>()=>{}})
-const host={state:{connectionId:atom('c'),profile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},openSession:async()=>{throw Error('Custom server failure')},requestProfile:async(route,method)=>method==='session.list'?{sessions:[{id:'one',title:''},{id:'two',title:'Custom title'}]}:{projects:[{isNoProject:true,sessionIds:['one']},{label:'Custom project',sessionIds:['two']}]}}
-const sdk={host,useValue:a=>a.get(),useQuery,usePluginI18n:id=>{assert.equal(id,'sessioncrew');const current=React.useSyncExternalStore(subscribe,()=>locale);return (key,...args)=>translate(current,key,...args)},Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null}
+const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[{connectionId:'c',profile:'alpha',targetProfile:'alpha',mode:'remote'}],openSession:async()=>{throw Error('Custom server failure')},requestProfile:async(route,method)=>method==='session.list'?{sessions:[{id:'one',title:''},{id:'two',title:'Custom title'}]}:{projects:[{isNoProject:true,sessionIds:['one']},{label:'Custom project',sessionIds:['two']}]}}
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,usePluginI18n:id=>{assert.equal(id,'sessioncrew');const current=React.useSyncExternalStore(subscribe,()=>locale);return (key,...args)=>translate(current,key,...args)},Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null}
 const element=tag=>({children,...props})=>React.createElement(tag,props,children)
 Object.assign(sdk,{Dialog:({children})=>children,DialogContent:element('section'),DialogHeader:element('header'),DialogTitle:element('h2'),DialogDescription:element('p'),DialogFooter:element('footer'),Input:props=>React.createElement('input',props),Textarea:props=>React.createElement('textarea',props),Button:element('button'),Codicon:()=>null})
 const source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
@@ -27,7 +27,7 @@ const mod=new SourceTextModule(source+'\nexport {Settings,Recent,StatusQuote,Pro
 await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})})
 await mod.evaluate()
 const {Settings,Recent,StatusQuote,ProjectDialog,LocalizedRoot,createPreferences,messages,localizeError,errorMessage,LocalizedError,LocalizedTimeoutError,DialogRestContext}=mod.namespace
-const rest=async(path,opts)=>activityResponse(opts)
+const rest=async()=>null
 let saved=new Map();const storage={get:async k=>saved.get(k),set:async(k,v)=>saved.set(k,v)}
 let railContribution,settingsContribution
 mod.namespace.default.register({i18n,storage,register:x=>{railContribution=x},registerSettingsPage:x=>{settingsContribution=x}})
@@ -56,7 +56,7 @@ const prefs=createPreferences(storage),client=new QueryClient({defaultOptions:{q
 const completion={watermark:()=>[],coverageReady:false,ackAll:()=>{}}
 const statusDialog={current:null},lastQuotes=new Map()
 Math.random=()=>0
-function Fixture(){return React.createElement(React.Fragment,null,React.createElement(Settings,{preferences:prefs}),React.createElement(DialogRestContext.Provider,{value:rest},React.createElement(Recent,{owner:{name:'alpha',connectionId:'c',route:{targetProfile:'alpha'}},completion})),React.createElement(StatusQuote,{storage,ownerKey:'quote',status:'working',statusDialog,lastQuotes}))}
+function Fixture(){return React.createElement(React.Fragment,null,React.createElement(Settings,{preferences:prefs}),React.createElement(DialogRestContext.Provider,{value:rest},React.createElement(Recent,{owner:{name:'alpha',connectionId:'c',route:{connectionId:'c',profile:'alpha',targetProfile:'alpha',mode:'remote'}},completion})),React.createElement(StatusQuote,{storage,ownerKey:'quote',status:'working',statusDialog,lastQuotes}))}
 const wrap=child=>React.createElement(QueryClientProvider,{client},React.createElement(LocalizedRoot,null,child))
 await React.act(async()=>{root.render(wrap(React.createElement(Fixture)));await new Promise(r=>setTimeout(r,80))})
 async function waitFor(text){for(let i=0;i<40&&!document.body.textContent.includes(text);i++)await React.act(async()=>new Promise(r=>setTimeout(r,10)));assert.ok(document.body.textContent.includes(text),`missing ${text}: ${document.body.textContent}`)}
@@ -68,9 +68,9 @@ await React.act(async()=>{document.querySelector('[data-recent-row]').click();aw
 await waitFor('Could not open: Custom server failure')
 await change('zh-hant');await waitFor('未命名');await waitFor('主頁');await waitFor('我正在忙。')
 assert.match(document.body.textContent,/隱藏離線設定檔/);assert.equal(accessibleQuote(),'狀態：我正在忙。');assert.match(document.body.textContent,/Custom title/);assert.match(document.body.textContent,/Custom project/)
-await waitFor('開啟失敗：Custom server failure');assert.equal(errorMessage(new LocalizedError('errors.otherProfilesUnsupported'),(key,...args)=>translate('zh-hant',key,...args)),'此版本不支援讀取其他設定檔')
+await waitFor('開啟失敗：Custom server failure');assert.equal(errorMessage(new LocalizedError('errors.connectionChanged'),(key,...args)=>translate('zh-hant',key,...args)),'連線已變更')
 assert.equal(errorMessage(new LocalizedTimeoutError('settings.profileList'),(key,...args)=>translate('zh-hant',key,...args)),'設定檔清單逾時')
-assert.equal(errorMessage({localizationKey:'errors.otherProfilesUnsupported',message:'External error'}),'External error')
+assert.equal(errorMessage({localizationKey:'errors.connectionChanged',message:'External error'}),'External error')
 // External text is not translated merely because it matches plugin copy.
 assert.equal(localizeError('Could not save settings; try again'),'Could not save settings; try again')
 await change('fr');assert.equal(accessibleQuote(),"Status: I'm busy right now.");assert.match(document.body.textContent,/Hide offline profiles/)

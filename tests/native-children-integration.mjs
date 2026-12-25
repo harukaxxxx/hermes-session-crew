@@ -13,7 +13,7 @@ const pending=[];const lines=createInterface({input:child.stdout});lines.on('lin
 function receive(){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('fixture timeout')),5000);pending.push({resolve:v=>{clearTimeout(timer);resolve(v)},reject})})}
 function request(command){const result=receive();child.stdin.write(JSON.stringify(command)+'\n');return result}
 const atom=v=>({get:()=>v}),route={connectionId:'conn',mode:'remote',profile:'alpha',targetProfile:'alpha'};let saved={}
-const host={state:{connectionId:atom('conn'),profile:atom('default')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async()=>({sessions:[]})}
+const host={state:{connectionId:atom('conn'),gatewayProfile:atom('default')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async()=>({sessions:[]})}
 const storage={get:async k=>saved[k],set:async(k,v)=>{saved[k]=structuredClone(v)}}
 const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 async function until(fn){const end=Date.now()+5000;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}

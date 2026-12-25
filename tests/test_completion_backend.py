@@ -1,87 +1,62 @@
-import importlib.util
-import sqlite3
-from pathlib import Path
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+"""Project only contiguous and properly classified completion evidence."""
+import time
 
-ROOT = Path(__file__).resolve().parents[1]
-
-def load():
-    assert (ROOT / 'dashboard/plugin_api.py').is_file(), 'completion snapshot backend not implemented'
-    spec = importlib.util.spec_from_file_location('sessioncrew_api', ROOT / 'dashboard/plugin_api.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-def db(home):
-    home.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(home / 'state.db')
-    conn.executescript('''CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT NOT NULL);
-      CREATE TABLE session_admissions(seq INTEGER PRIMARY KEY, admission_id TEXT, target_session_id TEXT, status TEXT, outcome TEXT, generation INTEGER);
-      INSERT INTO sessions VALUES ('same','desktop'), ('child','subagent');
-      INSERT INTO session_admissions VALUES (1,'old','same','terminal','completed',1),
-        (2,'pending','same','started',NULL,2), (3,'nope','same','terminal','interrupted',3),
-        (4,'child-turn','child','terminal','completed',1);''')
-    conn.commit()
-    conn.close()
-
-def test_root_snapshot_only_metadata_and_known_session_ownership(tmp_path):
-    api = load()
-    db(tmp_path)
-    db(tmp_path / 'profiles' / 'alpha')
-    (tmp_path / 'profiles' / 'broken').mkdir(parents=True)
-    (tmp_path / 'profiles' / 'broken' / 'state.db').write_text('bad database')
-    result = api.collect_snapshot(tmp_path, limit=20)
-    assert {p['profile'] for p in result['profiles']} == {'default','alpha','broken'}
-    for p in result['profiles']:
-        if p['profile'] == 'broken':
-            assert p['status'] == 'unavailable'
-            continue
-        assert p['status'] == 'ok' and not p['truncated']
-        assert [row['admission_id'] for row in p['rows']] == ['old','pending','nope']
-        assert p['rows'][1] == {'seq':2,'admission_id':'pending','session_id':'same','session_source':'desktop','status':'started','outcome':None,'generation':2}
-        assert p['high_water'] == 3
-        assert all(set(row)=={'seq','admission_id','session_id','session_source','status','outcome','generation'} for row in p['rows'])
-
-def test_snapshot_caps_and_preserves_unknown_not_fake_empty(tmp_path):
-    api=load();db(tmp_path)
-    result=api.collect_snapshot(tmp_path,limit=2)['profiles'][0]
-    assert result['truncated'] is True and result['high_water']==3
-    assert [x['seq'] for x in result['rows']]==[2,3]
-
-def test_snapshot_exposes_preexisting_started_to_completed_transition(tmp_path):
-    api=load();db(tmp_path)
-    before=api.collect_snapshot(tmp_path,limit=20)['profiles'][0]
-    conn=sqlite3.connect(tmp_path/'state.db');conn.execute("UPDATE session_admissions SET status='terminal',outcome='completed' WHERE admission_id='pending'");conn.commit();conn.close()
-    after=api.collect_snapshot(tmp_path,limit=20)['profiles'][0]
-    b=next(x for x in before['rows'] if x['admission_id']=='pending');a=next(x for x in after['rows'] if x['admission_id']=='pending')
-    assert b['seq']==a['seq']==2 and b['status']=='started' and a['status']=='terminal' and a['outcome']=='completed'
-
-def test_snapshot_classifies_cron_beyond_recent_session_limit(tmp_path):
-    api=load();db(tmp_path)
-    conn=sqlite3.connect(tmp_path/'state.db')
-    conn.execute("INSERT INTO sessions VALUES ('cron-old','cron')")
-    conn.execute("INSERT INTO session_admissions VALUES (5,'cron-turn','cron-old','terminal','completed',1)")
-    conn.executemany('INSERT INTO sessions VALUES (?,?)', [(f'extra-{i}','desktop') for i in range(250)])
-    conn.commit();conn.close()
-    row=next(r for r in api.collect_snapshot(tmp_path,limit=20)['profiles'][0]['rows'] if r['admission_id']=='cron-turn')
-    assert row['session_id']=='cron-old' and row['session_source']=='cron'
+from hermes_fixture_store import FixtureStore
+from persistence.conversation.sessions import NewSession, SessionLineageKind
+from test_status_reader import activated, completions, fleet
 
 
-def test_http_route_root_and_named_gate(monkeypatch,tmp_path):
-    api=load();db(tmp_path);db(tmp_path/'profiles'/'alpha');db(tmp_path/'profiles'/'beta')
-    monkeypatch.setattr(api,'get_default_hermes_root',lambda:tmp_path)
-    app=FastAPI();app.include_router(api.router,prefix='/api/plugins/sessioncrew');client=TestClient(app)
-    for home in (tmp_path, tmp_path/'profiles'/'alpha', tmp_path/'profiles'/'beta'):
-        monkeypatch.setattr(api,'get_hermes_home',lambda:home)
-        response=client.get('/api/plugins/sessioncrew/completion-snapshot')
-        assert response.status_code==200
-        assert response.json()['profiles'][0]['rows'][0]['admission_id']=='old'
-        assert response.json()['source_root']=='default'
+def test_compression_lineage_checks_both_ends_and_redacts_unrelated_fork(fleet):
+    writer = FixtureStore(fleet.a / 'state.db')
+    try:
+        sess = writer.persistence.sessions
+        sess.set_title('root', 'Bot Chat')
+        writer.end_session('root', 'compression')
+        sess.create(NewSession('continuation', 'gui', parent_session_id='root'))
+        sess.create(NewSession('actual-fork', 'gui', parent_session_id='root', lineage_kind=SessionLineageKind.BRANCH))
+        sess.set_hidden('sibling', True)
+    finally:
+        writer.close()
+    c = activated(fleet)
+    for i, (start, end) in enumerate((('root', 'continuation'), ('root', 'actual-fork'), ('sibling', 'sibling'))):
+        c.turn(start, f'fixture-{i}')
+        c.end(end, f'fixture-{i}')
+    a = completions(fleet)['profiles'][1]
+    one, two, three = a['rows']
+    assert (one['session_id'], one['group'], one['session_kind']) == ('continuation', 'root', 'bot_chat')
+    assert two == {'seq': 2, 'excluded': True}
+    assert (three['session_source'], three['session_kind']) == ('cron', 'hidden')
 
 
-def test_unrecognized_runtime_forbidden(monkeypatch,tmp_path):
-    api=load();monkeypatch.setattr(api,'get_default_hermes_root',lambda:tmp_path);monkeypatch.setattr(api,'get_hermes_home',lambda:tmp_path/'arbitrary')
-    try:api.snapshot()
-    except HTTPException as exc:assert exc.status_code==403
-    else:raise AssertionError('unknown runtime must not execute fleet scan')
+def test_unresolved_prefix_gaps_and_then_resumes(fleet, monkeypatch):
+    now = [time.time_ns()]
+    monkeypatch.setattr(time, 'time_ns', lambda: now[0])
+    c = activated(fleet)
+    for sid in ('same', 'missing', 'sibling'):
+        c.turn(sid, sid)
+        c.end(sid, sid)
+    a = completions(fleet)['profiles'][1]
+    assert (a['status'], a['pruned_through'], a['high_water']) == ('partial', 0, 1)
+    now[0] += 121_000_000_000
+    a = completions(fleet)['profiles'][1]
+    assert (a['status'], a['pruned_through'], a['high_water']) == ('gap', 2, 3)
+    assert [r['seq'] for r in a['rows']] == [3]
+    store = FixtureStore(fleet.a / 'state.db')
+    try:
+        store.create_session('missing', 'gui')
+    finally:
+        store.close()
+    c.turn('same', 'later')
+    c.end('same', 'later')
+    a = completions(fleet)['profiles'][1]
+    assert (a['status'], a['pruned_through'], a['high_water']) == ('ok', 2, 4)
+    assert [r['seq'] for r in a['rows']] == [3, 4]
+
+
+def test_completion_snapshot_limit_exposes_only_contiguous_prefix(fleet):
+    c = activated(fleet)
+    for sid in ('same', 'sibling'):
+        c.turn(sid, sid)
+        c.end(sid, sid)
+    a = fleet.api.collect_snapshot(fleet.root, limit=1)['profiles'][1]
+    assert (a['status'], a['high_water'], [r['seq'] for r in a['rows']]) == ('partial', 1, [1])

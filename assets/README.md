@@ -8,6 +8,6 @@ The [Hermes Agent Awesome Plugins](https://github.com/apoapostolov/hermes-agent-
 
 ## Webapp screenshot
 
-`sessioncrew-webapp.png` is an unedited capture of SessionCrew in the real Hermes Webapp, taken from the owner's isolated demonstration environment with permission for public catalog submission. The profiles and conversation content are synthetic demonstration data, as labeled in the interface; the conversation is not an AI-generated result. The displayed offline model and backend setup status do not demonstrate live inference or complete backend acceptance.
+`sessioncrew-webapp.png` is an unedited capture of SessionCrew 0.5.0 in the real Hermes 1.1.1 Webapp, taken on 2026-12-25 from an isolated demonstration environment and approved by the owner for public catalog submission. The profiles, chats and status events are synthetic: a script wrote the events to SessionCrew's own status journals, and no model ran. The avatars come from the project's demo film artwork.
 
-This capture documents the demonstration installation before the catalog candidate's compatibility changes. It is an interface illustration, not evidence that the final pinned commit passed live acceptance. Hermes and third-party marks remain their owners' property; the screenshot does not imply endorsement.
+It is an interface illustration, not evidence of live inference or complete live acceptance. Hermes and third-party marks remain their owners' property; the screenshot does not imply endorsement.

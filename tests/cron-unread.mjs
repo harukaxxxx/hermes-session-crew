@@ -1,4 +1,4 @@
-import {activityResponse} from './recent-activity-fixture.mjs'
+import {sessionListFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -8,9 +8,9 @@ const require=createRequire((process.env.HERMES_CHECKOUT||process.env.HERMES_AGE
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'});globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
 let value={'display-settings-v1':{hideOffline:false,showCron:false,hiddenProfiles:[]}};const atom=v=>({get:()=>v}),route={connectionId:'conn',mode:'remote',profile:'alpha',targetProfile:'alpha'}
 let routes=[route],active={};const connection=atom('conn'),gateway=atom('open')
-const host={onEvent:()=>()=>{},openSession:async()=>{},state:{connectionId:connection,profile:atom('default'),gateway},profiles:{list:async()=>({profiles:routes.map(r=>({name:r.profile}))})},profileRoutes:async()=>routes,request:async()=>({}),requestProfile:async(r,m)=>m==='session.active_list'?{sessions:active[r.profile]||[]}:m==='session.list'?{sessions:[{id:'cron1',title:'cron',source:'cron'},{id:'normal1',title:'normal',source:'desktop'}]}:m==='subagent.roster'?{sessions:[]}:{projects:[]}}
-const storage={get:async k=>value[k],set:async(k,v)=>{value[k]=structuredClone(v)}};const sdk={host,ackStoredSessionId:()=>{},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
-let snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:2,truncated:false,rows:[{seq:1,admission_id:'c',session_id:'cron1',session_source:'cron',status:'started',outcome:null,generation:1},{seq:2,admission_id:'n',session_id:'normal1',session_source:'desktop',status:'started',outcome:null,generation:1}]}]};const rest=async(p,opts)=>p==='/recent-activity'?activityResponse(opts):p==='/completion-snapshot'?structuredClone(snapshot):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,'desktop']))}:{}
+const host={onEvent:()=>()=>{},openSession:async()=>{},state:{connectionId:connection,gatewayProfile:atom('default'),gateway},profiles:{list:async()=>({profiles:routes.map(r=>({name:r.profile}))})},profileRoutes:async()=>routes,request:async()=>({}),requestProfile:async(r,m)=>m==='session.active_list'?{sessions:active[r.profile]||[]}:m==='session.list'?{sessions:[{id:'cron1',title:'cron',source:'cron'},{id:'normal1',title:'normal',source:'desktop'}]}:m==='subagent.roster'?{sessions:[]}:{projects:[]}}
+const storage={get:async k=>value[k],set:async(k,v)=>{value[k]=structuredClone(v)}};const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},ackStoredSessionId:()=>{},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+let snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:2,truncated:false,rows:[{seq:1,admission_id:'c',session_id:'cron1',session_source:'cron',status:'started',outcome:null,generation:1},{seq:2,admission_id:'n',session_id:'normal1',session_source:'desktop',status:'started',outcome:null,generation:1}]}]};const rest=async(p,opts)=>p==='/completion-snapshot'?structuredClone(snapshot):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,'desktop']))}:{}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let rail,settings;mod.namespace.default.register({storage,rest,register:c=>rail=c,registerSettingsPage:c=>settings=c});let client=new QueryClient({defaultOptions:{queries:{retry:false}}}),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+4000;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 const dot=()=>!!document.querySelector('[data-completion-badge]'),unread=()=>value['completion-snapshot-v2'].rows.filter(x=>!x.read),refetch=async()=>React.act(async()=>{await client.refetchQueries({queryKey:['sessioncrew','completion-snapshot']})}),mount=async()=>{await React.act(async()=>root.render(React.createElement(QueryClientProvider,{client},React.createElement(React.Fragment,null,rail.render(),settings.render()))));await until(()=>value['completion-snapshot-v2']?.coverage)}
@@ -20,14 +20,14 @@ snapshot.profiles[0].rows[1].status='terminal';snapshot.profiles[0].rows[1].outc
 async function unmount(){await React.act(async()=>root.unmount());client.clear()}
 async function remount(){client=new QueryClient({defaultOptions:{queries:{retry:false}}});root=createRoot(document.getElementById('root'));await mount();await until(()=>value['completion-snapshot-v2'].coverage)}
 await unmount();await remount();assert.equal(dot(),false);await React.act(async()=>toggle().click());await until(dot);assert.equal(unread().length,1)
-// Simulate a pre-upgrade ledger and coverage with no session source.
-await React.act(async()=>toggle().click());await until(()=>!dot());await unmount();delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict;for(const r of value['completion-snapshot-v2'].coverage.profiles[0].rows)delete r.session_source
+// Simulate a pre-upgrade ledger with no session source.
+await React.act(async()=>toggle().click());await until(()=>!dot());await unmount();delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict
 await remount();await until(()=>unread()[0].session_source==='cron');assert.equal(dot(),false);assert.equal(unread()[0].read,false)
 // A source disagreement remains unknown, even after another poll.
 snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>unread()[0].session_source_conflict===true);assert.equal(dot(),true);await refetch();assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
 await unmount();await remount();await until(()=>unread()[0].session_source_conflict===true);assert.equal(dot(),true)
 // Old backends cannot establish Cron identity; retain the unread dot.
-await unmount();delete snapshot.profiles[0].rows[0].session_source;delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict;for(const r of value['completion-snapshot-v2'].coverage.profiles[0].rows)delete r.session_source
+await unmount();delete snapshot.profiles[0].rows[0].session_source;delete unread()[0].session_source;delete unread()[0].last_known_session_source;delete unread()[0].session_source_conflict
 await remount();await until(()=>unread()[0].session_source===null);assert.equal(dot(),true);assert.equal(unread()[0].read,false)
 await unmount()
 // Fresh baseline: only a normal completion is unread while Cron is hidden.
@@ -68,8 +68,8 @@ async function freshCron(){
  await remount();snapshot.profiles[0].rows[0].status='terminal';snapshot.profiles[0].rows[0].outcome='completed';await refetch();await until(()=>unread().length===1&&!dot());await unmount()
 }
 if(!process.env.CRON_CONFLICT_CASE||process.env.CRON_CONFLICT_CASE==='all-known'){
- await freshCron();value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source='desktop'
- await remount();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source==='cron')
+ await freshCron();value['completion-snapshot-v2'].coverage.profiles[0].rows=[{...snapshot.profiles[0].rows[0],session_source:'desktop'}]
+ await remount();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows.length===0)
  assert.equal(unread()[0].session_source_conflict,true,'ledger cron, previous desktop and current cron must conflict');assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  await unmount();await remount();await until(dot);assert.equal(unread()[0].session_source_conflict,true);await unmount()
 }
@@ -77,7 +77,7 @@ if(!process.env.CRON_CONFLICT_CASE||process.env.CRON_CONFLICT_CASE==='missing'){
  await freshCron();delete snapshot.profiles[0].rows[0].session_source
  await remount();await until(()=>unread()[0].session_source===null&&dot());await refetch();assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  await unmount();await remount();await until(dot);const remembered=unread()[0].last_known_session_source
- snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>value['completion-snapshot-v2'].coverage.profiles[0].rows[0].session_source==='desktop');assert.equal(unread()[0].session_source_conflict,true);assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
+ snapshot.profiles[0].rows[0].session_source='desktop';await refetch();await until(()=>unread()[0].session_source_conflict===true);assert.equal(unread()[0].session_source_conflict,true);assert.equal(unread()[0].session_source,null);assert.equal(dot(),true)
  assert.equal(remembered,'cron','missing snapshots retain the last known source without classifying the current one')
  await unmount();await remount();await until(dot);assert.equal(unread()[0].session_source_conflict,true);await unmount()
 }
