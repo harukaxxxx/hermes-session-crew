@@ -14,11 +14,11 @@ test('centered unknown avatar stays stable through hover, focus, selection; hidd
     const r = rail.getBoundingClientRect(), a = face.getBoundingClientRect()
     return {left: a.left - r.left, rail: r.width, hidden: getComputedStyle(rail).scrollbarWidth, transform: getComputedStyle(face).transform}
   })
-  await page.waitForFunction(() => document.querySelector('[data-avatar-stack]')?.getBoundingClientRect().width === 34)
+  await page.waitForFunction(() => document.querySelector('[data-avatar-stack]')?.getBoundingClientRect().width === 40)
 
   const idle = await measure()
   // Same checks as the legacy script, in the same order.
-  expect(Math.abs(idle.left - (idle.rail - 34) / 2), 'avatar centered in rail').toBeLessThan(1)
+  expect(Math.abs(idle.left - (idle.rail - 40) / 2), 'avatar centered in rail').toBeLessThan(1)
   expect(idle.hidden, 'rail scrollbar hidden').toBe('none')
   expect(idle.transform, 'no avatar transform under reduced motion').toBe('none')
 

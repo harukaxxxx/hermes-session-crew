@@ -28,7 +28,7 @@ try{
  assert.equal((await request('oneshot')).active,true)
  await refresh('status');await refresh('completion-snapshot');await until(()=>shadows()===1)
  assert.equal(hit().dataset.stateName,'working','a CLI oneshot outside the owner RPC inventory drives the main outline')
- assert.match(hit().querySelector('[data-avatar]').style.outline,/2px solid var\(--ui-green/)
+ assert.match(hit().querySelector('[data-avatar]').style.boxShadow,/2\.5px var\(--ui-orange/)
  assert.equal(document.querySelector('[data-running-count]'),null,'one root is not a second frame')
  assert.equal((await request('oneshot-end-child')).released,true)
  await refresh('completion-snapshot');await until(()=>shadows()===0)
