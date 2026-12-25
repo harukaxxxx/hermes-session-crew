@@ -67,23 +67,23 @@ try{
   for(const [i,bad] of [Date.now()+60000,-5,1.5,'1000',Number.MAX_SAFE_INTEGER+2,0].entries()){
    await journalSample(0,{dataset_id:'journal-bad-'+i,last_activity_ms:bad});await until(()=>timer()==='0h0m')
   }
-  // A trusted journal with no activity in 24 h shows ">24h", also after evidence expiry; a real origin past 24 h too.
-  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()==='>24h')
+  // No recorded activity: idle without a timer, also after evidence expiry. Only a real origin past 24 h shows ">24h".
+  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()===null)
   skew+=21000;Date.now=()=>real()+skew;await f.refresh('status');await until(()=>state()==='online_unobserved'&&timer()===null)
-  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()==='>24h')
+  await journalSample(0,{dataset_id:'journal-day',last_activity_ms:null});await until(()=>timer()===null)
   await journalSample(0,{dataset_id:'journal-old',last_activity_ms:Date.now()-25*3600000});await until(()=>timer()==='>24h')
-  // Idle order follows the journal origin (the shown timer): newer idle above older, ">24h" last.
+  // Idle order follows the journal origin (the shown timer): newer idle above older, undated last.
   status[2]=evidence('gamma',{last_activity_ms:Date.now()-30*60000});status[3]=evidence('delta',{last_activity_ms:null})
   await journalSample(0,{dataset_id:'journal-order',last_activity_ms:ago})
   const rail=()=>[...document.querySelectorAll('.profile-rail-hit')].map(x=>x.getAttribute('aria-label').split(' · ')[0].toLowerCase())
   await until(()=>{const o=rail();return ['alpha','gamma','delta'].every(n=>state(n)==='idle')&&o.indexOf('gamma')<o.indexOf('alpha')&&o.indexOf('alpha')<o.indexOf('delta')})
-  // Several ">24h" profiles share one fixed origin: roster order, never reshuffled by render timing.
+  // Undated profiles tie: roster order, never reshuffled by render timing.
   status[2]=evidence('gamma',{last_activity_ms:null});status[4]=evidence('epsilon',{last_activity_ms:null})
   await journalSample(0,{dataset_id:'journal-stale',last_activity_ms:null})
   await until(()=>['alpha','gamma','delta','epsilon'].every(n=>state(n)==='idle'))
   for(let i=0;i<40;i++){
    const o=rail(),stale=o.filter(n=>['alpha','gamma','delta','epsilon'].includes(n))
-   assert.deepEqual(stale,['alpha','gamma','delta','epsilon'],'stale idle order must follow the roster on every render')
+   assert.deepEqual(stale,['alpha','gamma','delta','epsilon'],'undated idle order must follow the roster on every render')
    const ticks=Date.now();while(Date.now()===ticks){}
    await f.refresh('status');await act(async()=>{await new Promise(r=>setTimeout(r,5))})
   }

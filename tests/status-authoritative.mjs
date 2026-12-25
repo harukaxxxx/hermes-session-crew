@@ -22,7 +22,7 @@ async function scenario(options,run){
  try{await run(f,t)}finally{Date.now=real;await f.close()}
 }
 
-// One /status answer: every timer in one commit, in origin order, without an owner read.
+// One /status answer: every timer in one commit, in origin order, without an owner read. Beta has no recorded activity.
 {
  let release,rows=null
  await scenario({names,status:()=>rows??new Promise(resolve=>{release=resolve})},async(f,t)=>{
@@ -31,11 +31,11 @@ async function scenario(options,run){
   const counts=new Set(),observer=new window.MutationObserver(()=>counts.add(document.querySelectorAll('[data-idle-minutes]').length))
   observer.observe(document.body,{childList:true,subtree:true})
   rows=[3,null,1,25,2].map((n,i)=>settled(names[i],{last_activity_ms:n&&hoursAgo(n)}))
-  await act(async()=>release(rows));await until(()=>names.every(name=>t.timer(name)));observer.disconnect()
-  assert.deepEqual([...counts].filter(Boolean),[5],'all timers arrive in the same commit')
+  await act(async()=>release(rows));await until(()=>names.every(name=>name==='beta'||t.timer(name)));observer.disconnect()
+  assert.deepEqual([...counts].filter(Boolean),[4],'all timers arrive in the same commit')
   assert.equal(t.rest('/status'),1);assert.equal(t.reads().length,0);assert.equal(t.observed(),0)
   assert.deepEqual(t.order(),['gamma','epsilon','alpha','delta','beta'])
-  assert.deepEqual(names.map(t.timer),['3h0m','>24h','1h0m','>24h','2h0m'])
+  assert.deepEqual(names.map(t.timer),['3h0m',null,'1h0m','>24h','2h0m'])
 
   let before=['/status','/completion-snapshot'].map(t.rest)
   rows[0]=settled('alpha',{state:'working',turns:[turn('one')]})

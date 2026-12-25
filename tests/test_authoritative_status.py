@@ -84,6 +84,7 @@ def coordination_reads(fleet, monkeypatch, **reads):
 
 def test_trusted_quiet_profile_is_idle_since_its_last_end(fleet, host):
     c = activated(fleet)
+    stored = alpha(fleet)['last_activity_ms']
     c.turn('same', 'work')
     assert verdict(fleet) == (True, 'working')
     host.advance(5000)
@@ -95,7 +96,7 @@ def test_trusted_quiet_profile_is_idle_since_its_last_end(fleet, host):
     assert row['evidence_version'] == 3 and row['busy'] is None and row['idle_since'] is None
     host.advance(24 * HOUR)
     row = alpha(fleet)
-    assert (row['authoritative'], row['state'], row['last_activity_ms']) == (True, 'idle', None)
+    assert (row['authoritative'], row['state'], row['last_activity_ms']) == (True, 'idle', stored)
 
 
 def test_a_known_stopped_gateway_is_authoritative_but_offline(fleet, host, monkeypatch):

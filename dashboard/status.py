@@ -361,6 +361,20 @@ def _last_activity(j, now):
     return max(times, default=None)
 
 
+def _stored_activity(store, now):
+    """Hermes's own latest session activity, or ``None`` when it has none or cannot be read.
+
+    A quiet journal does not date the last work: it may be new, or its hooks may not be loaded yet.
+    """
+    try:
+        from persistence.conversation.sessions import RecentBrowseQuery
+        latest = store.sessions.list_recent_sessions(RecentBrowseQuery(limit=1, timeout_seconds=.25))
+        value = int(latest[0].last_active * 1000)
+        return value if 0 < value <= now + journal.SKEW_MS else None
+    except Exception:
+        return None
+
+
 def status_row(name, home, source_id, server_epoch, now):
     online, gateway_coverage = _gateway(home)
     dataset = last_activity = None
@@ -383,7 +397,7 @@ def status_row(name, home, source_id, server_epoch, now):
                     None if coverage['background'] == 'unavailable' else set(parents))
                 coverage.update(observed)
                 dataset = journal_view.meta['dataset_id']
-                last_activity = _last_activity(journal_view, now)
+                last_activity = _last_activity(journal_view, now) or _stored_activity(store, now)
     except Exception:
         dataset = last_activity = None
         turns, hands, children, parents, sources = [], [], [], [], []

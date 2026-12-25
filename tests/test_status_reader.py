@@ -308,7 +308,8 @@ def test_last_activity_is_the_latest_retained_journal_time_and_read_only(fleet, 
     sample = rows(fleet)
     assert sample['alpha']['last_activity_ms'] is None and sample['beta']['last_activity_ms'] is None  # Absent journal.
     ctx = activated(fleet)
-    assert rows(fleet)['alpha']['last_activity_ms'] is None  # Empty journal.
+    stored = rows(fleet)['alpha']['last_activity_ms']  # Empty journal: Hermes's own session activity.
+    assert type(stored) is int and 0 < stored <= ms()
     ctx.turn('same', 'work')
     assert rows(fleet)['alpha']['last_activity_ms'] == ms()
     advance(5000)
@@ -323,7 +324,24 @@ def test_last_activity_is_the_latest_retained_journal_time_and_read_only(fleet, 
         assert rows(fleet)['alpha']['last_activity_ms'] == ended
     assert (path.read_bytes(), path.stat().st_mtime_ns, sorted(p.name for p in path.parent.iterdir())) == before
     advance(fleet.api._status.journal.DAY_MS)
-    assert rows(fleet)['alpha']['last_activity_ms'] is None  # Nothing retained in the last 24 h.
+    assert rows(fleet)['alpha']['last_activity_ms'] == stored  # Nothing retained in the last 24 h.
+
+
+def test_a_journal_without_facts_never_invents_an_activity_time(fleet, monkeypatch):
+    """A profile whose hooks were not loaded yet has a trusted, empty journal despite recent work."""
+    fixture_store(fleet.root / 'profiles' / 'fresh')
+    (fleet.root / 'profiles' / 'fresh' / 'profile.yaml').write_text('display_name: fresh\n', encoding='utf-8')
+    for home in (fleet.a, fleet.root / 'profiles' / 'fresh'):
+        fleet.home[0] = home
+        activated(fleet)
+    fleet.home[0] = fleet.a
+    sample = rows(fleet)
+    now = time.time_ns() // 1_000_000
+    assert now - 60_000 < sample['alpha']['last_activity_ms'] <= now
+    assert sample['fresh']['dataset_id'] and sample['fresh']['last_activity_ms'] is None  # No session ever ran.
+    monkeypatch.setattr('persistence.conversation.sessions.RecentBrowseQuery', None)
+    row = rows(fleet)['alpha']
+    assert row['last_activity_ms'] is None and row['dataset_id'] == sample['alpha']['dataset_id']  # Unreadable.
 
 
 def test_status_push_only_after_commit_and_coalesces_across_observers(fleet, monkeypatch):
