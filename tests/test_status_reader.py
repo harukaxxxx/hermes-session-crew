@@ -233,7 +233,7 @@ def test_prompt_exact_ids_generations_and_canonical_precedence(fleet, monkeypatc
     canonical('lost-close', 4)
     advance(300001)
     assert hand() == []
-    assert rows(fleet)['alpha']['coverage']['prompts'] == 'partial'
+    assert rows(fleet)['alpha']['coverage']['prompts'] == 'ok'  # No lease: nobody can still be asking.
 
 
 def test_children_and_failed_or_unmatched_turns_do_not_complete(fleet):
@@ -388,7 +388,7 @@ def test_native_reader_lease_only_never_counts_then_renews_observation(fleet, mo
         assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'
         ctx.turn('same', 'verified')
         monkeypatch.setattr(fleet.api._status, '_STARTED_MS', time.time_ns() // 1_000_000 + 5_000)
-        assert rows(fleet)['alpha']['turns'] == [{'sid': 'same', 'group': 'same', 'phase': 'working', 'ttl_ms': 5000}]
+        assert rows(fleet)['alpha']['turns'] == [{'sid': 'same', 'group': 'same', 'phase': 'working', 'ttl_ms': 60000}]
         store.release_session_turn_lease('same', holder)
         assert not rows(fleet)['alpha']['turns']
         assert rows(fleet)['alpha']['state'] == 'online_unobserved'

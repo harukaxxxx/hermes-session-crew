@@ -790,8 +790,8 @@ function observeIdle(previous,activity,allowed){
  return {executing:history?.since&&!allIdle?executing:cohort,since:allIdle?(history?.since??activity.observedAt/1000):null,activity}
 }
 const elapsedMinutes=(clock,since)=>Math.max(0,Math.floor((clock-since*1000)/60000))
-function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,projection,protocol,...props}){
- const tr=useTranslator(),v3=protocol===3,{activity,conflict}=useProfileInputWaiting(protocol?owner:null,rest,true,v3),waiting=v3?projection.waiting:activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
+function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity,clock,status,unreadSince,elapsedHint,projection,protocol,skipOwnerReads,...props}){
+ const tr=useTranslator(),v3=protocol===3,{activity,conflict}=useProfileInputWaiting(protocol&&!skipOwnerReads?owner:null,rest,true,v3),waiting=v3?projection.waiting:activity?.waiting===true,label=waiting?tr('sessionActivity.waiting'):'',history=useRef(null)
  const previous=history.current?.key===attentionKey?history.current:null
  const continuedWait=!v3&&waiting&&previous?.activity?.waiting&&previous.activity.inputWaitKey===activity.inputWaitKey&&activity.started>=previous.activity.started&&activity.observedAt<activityExpiry(previous.activity)
  const waitingSince=v3?projection.waitingSince:waiting?(continuedWait?previous.waitingSince:activity.observedAt/1000):null
@@ -1554,24 +1554,29 @@ async function readFleet(rest,path,timeoutMs,connection,check,version3,previousL
 const statusSources=['gateway','turns','prompts','children','background']
 function normalizeStatusEvidence(row,started){
  const coverage=Object.fromEntries(statusSources.map(k=>[k,['ok','partial','unavailable'].includes(row.coverage?.[k])?row.coverage[k]:'unavailable']))
+ let intact=statusSources.every(k=>coverage[k]===row.coverage?.[k])
  const facts=(key,scope,parse,maxTtl)=>{
-  if(!Array.isArray(row[key])||row[key].length>4096){coverage[scope]='unavailable';return []}
+  if(!Array.isArray(row[key])||row[key].length>4096){intact=false;coverage[scope]='unavailable';return []}
   const result=[]
   for(const item of row[key]){
    const fact=parse(item)
-   if(!fact||(maxTtl&&!sequence(item.ttl_ms))){if(coverage[scope]==='ok')coverage[scope]='partial';continue}
+   if(!fact||(maxTtl&&!sequence(item.ttl_ms))){intact=false;if(coverage[scope]==='ok')coverage[scope]='partial';continue}
    result.push(maxTtl?{...fact,until:started+Math.min(maxTtl,item.ttl_ms)}:fact)
   }
   return result
  }
- return {evidence_version:3,profile:row.profile,source_id:row.source_id,server_epoch:row.server_epoch,dataset_id:row.dataset_id,started,online:row.online,state:row.state,coverage,
+ const evidence={evidence_version:3,profile:row.profile,source_id:row.source_id,server_epoch:row.server_epoch,dataset_id:row.dataset_id,started,online:row.online,state:row.state,coverage,
   // null: the journal has no activity in its 24 h window; undefined: backend predates the field or sent junk.
   last_activity_ms:row.last_activity_ms===null?null:sequence(row.last_activity_ms)?row.last_activity_ms:undefined,
   turns:facts('turns','turns',x=>wireId(x?.sid)&&wireId(x.group)&&['working','starting'].includes(x.phase)?{sid:x.sid,group:x.group,phase:x.phase}:null,120000),
   hands:facts('hands','prompts',x=>wireId(x?.sid)?{sid:x.sid}:null,300000),
   children:facts('children','children',x=>wireId(x?.parent_sid)&&wireId(x.child_sid)&&wireId(x.subagent_hash)&&['working','running','starting','queued','recent'].includes(x.phase)?{sid:x.child_sid,parent:x.parent_sid,phase:x.phase}:null,300000),
   background:facts('background_parents','background',x=>wireId(x)?x:null,0)}
+ evidence.authoritative=row.authoritative===true&&intact&&coverage.background!=='unavailable'&&statusSources.every(k=>k==='background'||coverage[k]==='ok')
+ return evidence
 }
+// The row alone decides this render; expired evidence hands the profile back to its owner reads.
+const rowDecides=(row,now)=>row?.authoritative===true&&[row.turns,row.hands,row.children].every(facts=>facts.every(x=>x.until>now))
 function snapshotReason(q,now,enabled,ttl){
  if(q.isError)return 'requestError'
  if(q.data===undefined)return enabled?'pending':'unavailable'
@@ -1633,7 +1638,7 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push
  const {starts,idleFences,estimateFences,oneshotFences}=history.current
  const now=Date.now(),reason=snapshotReason(q,now,enabled,ttl)
  const lastSuccessAt=Array.isArray(q.data)&&q.dataUpdatedAt>0&&q.dataUpdatedAt<=now+1000?q.dataUpdatedAt:null
- const snapshot=React.useMemo(()=>reason?emptyRailSnapshot:partitionRailSnapshot(q.data),[reason,q.data])
+ const last=React.useMemo(()=>Array.isArray(q.data)?partitionRailSnapshot(q.data):emptyRailSnapshot,[q.data]),snapshot=reason?emptyRailSnapshot:last
  if(reason)starts.clear()
  const rows=new Map()
  for(const [name,row] of snapshot.rows){
@@ -1643,9 +1648,12 @@ function useRailSnapshot(rest,connection,profile,{epoch,generation,gateway},push
   else if(status==='online_unobserved'&&sharedIdleHistory(row)&&start)rows.set(name,{...row,presentationIdleSince:start.since,idleSampledAt:start.sampledAt,historicalIdle:true})
   else rows.set(name,row)
  }
+ // An expired authoritative row waits for the refetch instead of starting owner reads.
+ // The scoped query key drops this memory on a scope change; a failed refetch voids it.
+ const awaitsRow=name=>!q.isError&&!rows.has(name)&&last.rows.get(name)?.authoritative===true
  const confirmedV3=Array.isArray(q.data)&&q.data.some(r=>r?.evidence_version===3)
  const protocol=confirmedV3?3:statusHistory.protocol??(Array.isArray(q.data)&&q.data.length?1:reason==='pending'?0:null)
- return [{rows,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
+ return [{rows,awaitsRow,invalidOwners:snapshot.invalidOwners,reason,lastSuccessAt,protocol,confirmedV3,statusRefresh:statusHistory.statusRefresh},clock,starts,idleFences,estimateFences,oneshotFences]
 }
 const EMPTY_IDLE='\u0000empty'
 // Idle origin (epoch seconds) for a trusted journal with no activity in 24 h: shown as ">24h".
@@ -1653,6 +1661,7 @@ const STALE_JOURNAL_IDLE_SINCE=1
 // Owner-scoped evidence in, one projection out. Covered A rows override overlapping
 // journal facts: v3 has remaining TTL, not an event age that can prove a later open.
 function projectEvidence(sample,row,previous,now,unread,statusTTL){
+ const decided=rowDecides(row,now);if(decided)sample=null
  const states=Object.create(null),live=freshActivity(sample?.live,now),roster=freshActivity(sample?.roster,now),rpc=new Map((live?.sessions||[]).map(r=>[r.id,r]))
  const turns=row?.turns||[],group=new Map(),ambiguous=new Set(),parentByChild=new Map(),phaseByChild=new Map(),rosterParents=new Map(roster?.parents),childrenByParent=new Map()
  let partial=false
@@ -1706,12 +1715,12 @@ function projectEvidence(sample,row,previous,now,unread,statusTTL){
  for(const t of turns)if(t.until>now&&!covered.has(t.group))mark(t.sid,t.phase)
  const background=[...new Set(row?.background||[])].filter(sid=>!isChild(sid)&&!ambiguous.has(sid))
  for(const sid of background)if(!states[sid])states[sid]='background'
- const availUntil=Math.min((row?.started??0)+statusTTL,activityExpiry(live),activityExpiry(roster))
+ const availUntil=Math.min((row?.started??0)+statusTTL,...(decided?[]:[activityExpiry(live),activityExpiry(roster)]))
  const waiting=hands.size>0,active=working.size>0||starting.size>0
  // Core retires unviewed idle sessions (and answers [] while retiring), so a
  // complete canonical empty feed is idle only when the hook journal coverage is ok.
  const journalTrusted=statusSources.every(k=>k==='background'||row?.coverage[k]==='ok')
- const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&(idle.size>0||rpc.size===0&&journalTrusted)&&live?.canonical&&live.complete&&roster?.complete&&journalTrusted
+ const scopedIdle=!active&&!waiting&&!background.length&&!childCount&&!partial&&!ambiguous.size&&(decided?row.state==='idle'&&row.online===true:(idle.size>0||rpc.size===0&&journalTrusted)&&live?.canonical&&live.complete&&roster?.complete&&journalTrusted)
  const dataset=row&&JSON.stringify([row.source_id,row.server_epoch,row.dataset_id])
  // An empty-feed idle sample carries a sentinel identity. Continuity holds on any
  // overlap or when either side is empty-anchored; dataset/TTL changes still reset.
@@ -2311,11 +2320,11 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
  const profiles=profileRows.filter(p=>!collapse||representatives.get(targetFor(p.name))===p.name).map((p,index)=>{
   const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data,protocol])
   if(v3){
-   const target=targetFor(p.name),row=office.rows.get(target),sample=activityMap[attentionKey]?.activity,now=Date.now()
+   const target=targetFor(p.name),row=office.rows.get(target),now=Date.now(),skipOwnerReads=rowDecides(row,now)||office.awaitsRow(target),sample=activityMap[attentionKey]?.activity
    const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target),push?PUSH_EVIDENCE_TTL:STATUS_TTL)
    nextProjections.set(attentionKey,projection)
    const statusReason=projection.status==='unknown'?office.reason??office.invalidOwners.get(target)??(row?'backendUnknown':'missing'):projection.status==='online_unobserved'?'onlineUnobserved':null
-   return {...p,index,target,attentionKey,...projection,projection,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
+   return {...p,index,target,attentionKey,...projection,projection,skipOwnerReads,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
   }
   const row=office.rows.get(p.name),base=railStatus(row)
   const evidence=activityMap[attentionKey],activity=evidence?.activity,waiting=activity?.waiting===true,background=activity?.background||[],working=activity?.working===true
@@ -2397,7 +2406,7 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
   }}
   const preserveFocus=e=>{const next=selectedRef.current;if(next&&(next.key!==selectionKey||selectionEpoch.current!==epoch))e.preventDefault()}
   return jsx(RailItem,{working:p.status==='working',selected:active,clock,identity:JSON.stringify([connectionId,p.name]),children:jsx(GuardedPopover,{active,compact,isLaunching,onOpenChange:open=>{if(statusDialog.current||!open&&(dialogActive.current||rowLayer.current?.target.owner.name===p.name))return;if(open)select(selectionKey);else if(isCurrent())select(null)},children:(avatarRef,contentRef,onCloseAutoFocus,parentContentRef)=>[
-   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
+   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,skipOwnerReads:p.skipOwnerReads,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
    compact?jsx(PopoverContent,{ref:contentRef,variant:'menu','aria-label':name,'data-avatar-context':true,onCloseAutoFocus:preserveFocus,side:'right',align:'center',style:{width:'max-content',minWidth:'9rem',maxWidth:'calc(100vw - 24px)'},children:jsx(Recent,{owner,phase,completion,settings,menu:{owner:{name:p.name,connectionId},quickOpens:quick?quickOpens.current:null,isCurrent:()=>!!parentContentRef.current&&recentIsCurrent(),getLiveOwner,getSettings:preferences.get},onOpened:()=>{if(recentIsCurrent())select(null)}},selected.mode)},'menu'):
    jsxs(PopoverContent,{ref:contentRef,onFocusOutside:e=>{if(isLaunching())e.preventDefault()},onInteractOutside:e=>{if(dialogActive.current||statusDialog.current||rowLayer.current)e.preventDefault()},onCloseAutoFocus:e=>{onCloseAutoFocus(e);preserveFocus(e)},side:'right',align:'center',collisionPadding:0,style:{...s.bubble,boxSizing:'border-box',position:'relative',padding:'min(16px, 5vh) 16px',maxHeight:projectOwner===selectionKey?primaryWithProjectsHeight:primaryViewportHeight},children:[
     jsxs('div',{style:{display:'flex',gap:11,alignItems:'flex-start',minWidth:0,flexShrink:0},children:[jsx(p.avatar?'img':'span',{'data-panel-avatar':true,style:{...s.avatar,boxSizing:'border-box',flex:'none',borderColor:statusColor[p.status]},...(p.avatar?{src:p.avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})}),jsxs('div',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{display:'block',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0,marginRight:14,fontSize:14,lineHeight:'20px'},children:name}),jsx(ClockedStatusQuote,{storage,ownerKey:'status:'+JSON.stringify([connectionId,p.name]),status:p.status,statusDialog,lastQuotes},JSON.stringify([epoch,activityScopeNow.generation,activation]))]})]}),

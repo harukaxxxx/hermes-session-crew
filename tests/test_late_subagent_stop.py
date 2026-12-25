@@ -69,14 +69,14 @@ def test_continued_child_runs_again_after_a_late_stop(fleet, advance):
     assert children(fleet) == ('ok', 0)
 
 
-def test_child_without_a_stop_stays_uncertain(fleet, advance):
+def test_child_without_a_stop_is_over_once_no_lease_can_back_it(fleet, advance):
     c = activated(fleet)
     start(c, 't1')
     parent_turn(c, 't1', advance)
     parent_turn(c, 't2', advance)
     assert children(fleet) == ('ok', 1)
     advance(600_000)
-    assert children(fleet) == ('partial', 0)
+    assert children(fleet) == ('ok', 0)
 
 
 def test_stop_from_another_parent_or_process_does_not_finish_the_child(fleet, advance):
@@ -87,4 +87,4 @@ def test_stop_from_another_parent_or_process_does_not_finish_the_child(fleet, ad
     stop(activated(fleet), 't2')  # Each registration has its own epoch, like a restarted host.
     assert children(fleet) == ('ok', 1)
     advance(600_000)
-    assert children(fleet) == ('partial', 0)
+    assert children(fleet) == ('ok', 0)  # Settled by the missing lease, not by the foreign stops.

@@ -27,6 +27,9 @@ _MAX_LOOKUPS = 8000
 _MAX_LINEAGE = 64
 _MAX_LIVE = 128
 _COMPLETION_GRACE_MS = 120_000
+_LEASE_MS = 300_000  # Hermes turn lease lifetime: older work without a lease has no live holder.
+_HELD_MS = 60_000  # Lease-backed evidence outlives the client's 45 s row lifetime.
+_RELEASE_MS = 10_000  # Hermes releases the lease just after on_session_end.
 _EXCLUDED = frozenset({'subagent', 'oneshot', 'bot_room', 'internal', 'delegate'})
 _BOT_CHAT_TITLE = 'Bot Chat'  # Hermes v1.0.4 bots/roster_probe.py; not a public import.
 
@@ -47,6 +50,7 @@ class Lookup:
         self.store = store
         self.left = _MAX_LOOKUPS
         self.rows = {}
+        self.chains = {}
         self.sessions = {}
         self.read_failed = False
 
@@ -63,6 +67,20 @@ class Lookup:
                 self.rows[sid] = None
         return self.rows.get(sid)
 
+    def chain(self, sid):
+        """Compression lineage of a stored session, or ``()`` when it cannot be read."""
+        if sid not in self.chains and self.row(sid) is not None and self.left:
+            self.left -= 1
+            try:
+                chain = tuple(islice(self.store.lineage.lineage(sid), _MAX_LINEAGE + 1))
+                sound = (sid in chain and len(chain) <= _MAX_LINEAGE and all(map(journal.good_id, chain))
+                         and len(set(chain)) == len(chain))
+                self.chains[sid] = chain if sound else ()
+            except Exception:
+                self.read_failed = True
+                self.chains[sid] = ()
+        return self.chains.get(sid, ())
+
     def classify(self, sid):
         row = self.row(sid)
         if row is None:
@@ -75,14 +93,10 @@ class Lookup:
         sid, source = row.session_id, row.source
         if source in _EXCLUDED:
             return Session(sid, source, 'excluded', (sid,))
-        if not self.left:
+        chain = self.chain(sid)
+        if not chain:
             return None
-        self.left -= 1
         try:
-            chain = tuple(islice(self.store.lineage.lineage(sid), _MAX_LINEAGE + 1))
-            if (not chain or len(chain) > _MAX_LINEAGE or not all(map(journal.good_id, chain))
-                    or sid not in chain or len(set(chain)) != len(chain)):
-                return None
             members = [self.row(part) for part in chain]
             if any(part is None or part.source != source or type(part.hidden) is not bool for part in members):
                 return None
@@ -148,10 +162,10 @@ def _gateway(home):
     return None, 'unavailable'
 
 
-def _fresh(row, now, *, started):
+def _sound(row, now):
     first, last, expiry = row['first_ms'], row['last_ms'], row['expires_ms']
-    return (type(first) is type(last) is type(expiry) is int and 0 < first <= last <= now + journal.SKEW_MS
-            and last >= started and expiry > now)
+    return (journal.good_id(row['sid']) and type(first) is type(last) is type(expiry) is int
+            and 0 < first <= last <= now + journal.SKEW_MS)
 
 
 def _ttl(row, now):
@@ -164,6 +178,17 @@ def _leases(store):
                 if journal.good_id(sid)}
     except Exception:
         return set()
+
+
+def _absence_known(store, leases, now):
+    """Whether a lease missing from ``leases`` is really absent: a failed id read looks like an empty one."""
+    if len(leases) > _MAX_LIVE:
+        return False
+    try:
+        holders = store.coordination.list_unexpired_turn_lease_holders(now=now / 1000)
+        return bool(leases) or not holders
+    except Exception:  # Includes Hermes v1.0.4, which lacks the method.
+        return False
 
 
 def _child_ids(facts):
@@ -185,33 +210,58 @@ def _unfinished(facts):
             or row['first_ms'] > stops.get((row['epoch'], row['parent'], row['child']), 0)]
 
 
-def _live(j, store, lookup, now, started):
+def _live(j, store, lookup, now, started, background):
+    """Project open facts; ``background`` lists waiting parents, or is ``None`` when unavailable."""
     known_children = _child_ids(j.facts)
-    facts = _unfinished(j.facts)
     leases = _leases(store)
-    canonical, last_turn, hands = {}, {}, {}
-    turns, child_turns, children, valid_leases = {}, {}, [], set()
+    absence_known = _absence_known(store, leases, now)
+    canonical, last_turn, newest, hands = {}, {}, {}, {}
+    turns, child_turns, children, explained = {}, {}, [], set()
     partial = {kind for kind in ('turns', 'prompts', 'children') if j.meta['gap_epoch']}
-    for row in facts:
-        kind, sid, last = row['kind'], row['sid'], row['last_ms']
-        if not journal.good_id(sid) or type(last) is not int or last > now + journal.SKEW_MS:
+
+    def held(sid):
+        return leases.intersection(lookup.chain(sid) or (sid,)) if leases else set()
+
+    def fresh(row):
+        return row['last_ms'] >= started and row['expires_ms'] > now
+
+    def lapsed(row):
+        return absence_known and now - row['last_ms'] > _LEASE_MS
+
+    def settle(row, sid, over):
+        """TTL of live work, 0 when it is over, ``None`` when neither is certain."""
+        ttl = max(_ttl(row, now) if fresh(row) else 0, _HELD_MS if held(sid) else 0)
+        return ttl or (0 if over else None)
+
+    opened, uncertain = [], set()
+    for row in _unfinished(j.facts):
+        if not _sound(row, now):
             partial.update(('turns', 'prompts', 'children'))
             continue
+        kind, sid, first = row['kind'], row['sid'], row['first_ms']
         if kind == 'prompt':
-            canonical[sid] = max(canonical.get(sid, 0), last)
-        if kind == 'turn' and row['state'] not in ('unmatched', 'conflict'):
-            last_turn[sid] = max(last_turn.get(sid, 0), row['first_ms'])
-        if kind != 'turn' or row['state'] != 'open':
+            canonical[sid] = max(canonical.get(sid, 0), row['last_ms'])
+        if kind == 'turn':
+            if row['state'] not in ('unmatched', 'conflict'):
+                last_turn[sid] = max(last_turn.get(sid, 0), first)
+            for part in {sid, row['end_sid'] or sid}:
+                newest[part] = max(newest.get(part, 0), first)
+                if row['state'] != 'open' and now - row['last_ms'] <= _RELEASE_MS:
+                    explained |= held(part)
+        if row['state'] == 'open':
+            opened.append(row)
+
+    for row in opened:
+        sid = row['sid']
+        if row['kind'] != 'turn' or row['first_ms'] < newest[sid]:
+            continue  # A session runs one turn at a time, so a later one ended this one.
+        ttl = settle(row, sid, lapsed(row) and lookup.chain(sid))
+        if not ttl:
+            if ttl is None:
+                partial.add('turns')
+                uncertain.add(sid)
             continue
-        fresh = _fresh(row, now, started=started)
-        match = set()
-        if not fresh and leases and row['last_ms'] <= now + journal.SKEW_MS:
-            info = lookup.classify(sid)
-            match = leases.intersection(info.chain if info else (sid,))
-        if not fresh and not match:
-            partial.add('turns')
-            continue
-        ttl = _ttl(row, now) if fresh else 5000
+        explained |= held(sid)
         stored = lookup.row(sid)
         if row['is_child'] or sid in known_children or (stored and stored.source == 'subagent'):
             child_turns[sid] = max(child_turns.get(sid, 0), ttl)
@@ -223,23 +273,23 @@ def _live(j, store, lookup, now, started):
         # Skipped completion sources can still provide positive foreground evidence (e.g. oneshot).
         if stored.source in ('internal', 'delegate'):
             continue
-        valid_leases.update(leases.intersection(info.chain))
         prev = turns.get(sid)
         if prev is None or ttl > prev['ttl_ms']:
             turns[sid] = {'sid': sid, 'group': info.group, 'phase': 'working', 'ttl_ms': ttl}
-    # Leases are positive corroboration only. An opted-in, gap-free journal
-    # supplies the negative observation the lease API cannot distinguish from an error.
-    if not j.meta['observing'] or leases - valid_leases or len(leases) > _MAX_LIVE:
+    # Only an opted-in, gap-free journal that explains every lease shows that nothing else runs.
+    if not j.meta['observing'] or leases - explained or len(leases) > _MAX_LIVE:
         partial.add('turns')
 
     edges = {}
-    for row in facts:
-        if row['state'] != 'open':
-            continue
+    for row in opened:
         kind, sid = row['kind'], row['sid']
         if kind in ('prompt', 'human'):
-            if not _fresh(row, now, started=started):
-                partial.add('prompts')
+            if row['first_ms'] < last_turn.get(sid, 0) and not fresh(row):
+                continue  # The lease belongs to a later turn than the one that asked.
+            ttl = settle(row, sid, lapsed(row) and lookup.chain(sid))
+            if not ttl:
+                if ttl is None:
+                    partial.add('prompts')
                 continue
             if sid in known_children or not lookup.foreground(sid):
                 partial.add('prompts')
@@ -247,32 +297,44 @@ def _live(j, store, lookup, now, started):
             if kind == 'human' and (row['first_ms'] < last_turn.get(sid, 0) or
                     (sid in canonical and canonical[sid] >= last_turn.get(sid, 0))):
                 continue
-            hands[sid] = max(_ttl(row, now), hands.get(sid, 0))
+            hands[sid] = max(ttl, hands.get(sid, 0))
         elif kind == 'edge':
             parent, child, tag = row['parent'], row['child'], row['subagent_hash']
-            if not (_fresh(row, now, started=started) and all(map(journal.good_id, (parent, child, tag)))):
+            if not all(map(journal.good_id, (parent, child, tag))):
                 partial.add('children')
                 continue
-            edges.setdefault(child, []).append(row)
+            # Without a turn since this start, the child may still be queued behind its parent.
+            began = newest.get(child, 0) >= row['first_ms']
+            over = child not in uncertain and (began or (
+                lapsed(row) and not held(parent) and background is not None
+                and background.isdisjoint((parent, *lookup.chain(parent)))))
+            ttl = settle(row, child, over)
+            if child in child_turns:
+                ttl = max(ttl or 0, child_turns[child])
+            if ttl:
+                edges.setdefault(child, []).append((row, ttl))
+            elif ttl is None:
+                partial.add('children')
     for child, candidates in edges.items():
         seen, current, bound = {child}, child, journal.CHILD_MS
         for _ in range(16):
             match = edges.get(current, ())
             if len(match) != 1:
                 break
-            edge = match[0]
-            bound = min(bound, _ttl(edge, now))
+            edge, ttl = match[0]
+            bound = min(bound, ttl)
             parent = edge['parent']
             if parent in seen:
                 break
             seen.add(parent)
             if lookup.foreground(parent) and parent not in known_children:
-                item = candidates[0]
+                item, _ = candidates[0]
                 if child in child_turns:
                     bound = min(bound, child_turns[child])
                 children.append({'parent_sid': item['parent'], 'child_sid': child,
                                  'subagent_hash': item['subagent_hash'],
-                                 'phase': 'working' if child in child_turns else 'starting', 'ttl_ms': bound})
+                                 'phase': 'working' if child in child_turns or held(child) else 'starting',
+                                 'ttl_ms': bound})
                 break
             current = parent
         else:
@@ -280,6 +342,8 @@ def _live(j, store, lookup, now, started):
             continue
         if not children or children[-1]['child_sid'] != child:
             partial.add('children')
+    if child_turns.keys() - {item['child_sid'] for item in children}:
+        partial.add('children')  # A running child that no edge places must not look idle.
     if len(turns) > _MAX_LIVE:
         partial.add('turns')
     if len(hands) > _MAX_LIVE:
@@ -307,29 +371,37 @@ def status_row(name, home, source_id, server_epoch, now):
         with reader(home) as (store, fingerprint):
             lookup = Lookup(store)
             journal_view = journal.read_snapshot(home, now, live=True)
-            children_seen = set()
-            if journal_view is not None and journal_view.meta['fingerprint'] == fingerprint:
-                turns, hands, children, observed = _live(journal_view, store, lookup, now, _STARTED_MS)
-                coverage.update(observed)
-                dataset = journal_view.meta['dataset_id']
-                last_activity = _last_activity(journal_view, now)
-                children_seen = _child_ids(journal_view.facts)
+            if journal_view is not None and journal_view.meta['fingerprint'] != fingerprint:
+                journal_view = None
+            children_seen = _child_ids(journal_view.facts) if journal_view is not None else set()
             parents, sources, coverage['background'] = waiting.read_waiting(
                 home, store, lambda sid: journal.good_id(sid) and sid not in children_seen
                 and lookup.foreground(sid), now / 1000)
+            if journal_view is not None:
+                turns, hands, children, observed = _live(
+                    journal_view, store, lookup, now, _STARTED_MS,
+                    None if coverage['background'] == 'unavailable' else set(parents))
+                coverage.update(observed)
+                dataset = journal_view.meta['dataset_id']
+                last_activity = _last_activity(journal_view, now)
     except Exception:
         dataset = last_activity = None
         turns, hands, children, parents, sources = [], [], [], [], []
         coverage.update(dict.fromkeys(('turns', 'prompts', 'children', 'background'), 'unavailable'))
     busy = bool(turns)
-    state = ('working' if busy else 'waiting' if parents else 'online_unobserved' if online is True
+    authoritative = (coverage['background'] != 'unavailable' and
+                     all(coverage[kind] == 'ok' for kind in ('gateway', 'turns', 'prompts', 'children')))
+    state = ('working' if busy else 'waiting' if parents
+             else 'idle' if authoritative and online is True and not hands and not children
+             else 'online_unobserved' if online is True
              else 'offline' if online is False and not hands and not children else 'unknown')
     return {'profile': name, 'online': online is not False, 'state': state, 'busy': True if busy else None,
             'active_turn': True if busy else None, 'idle_since': None, 'last_session_activity': None,
             'status_observation': None, 'shared_gateway_observation': None, 'oneshot_activity': None,
             'updated_at': None, 'waiting': bool(parents), 'waiting_count': len(parents), 'waiting_sources': sources,
-            **read_profile_meta(home), 'evidence_version': 3, 'source_id': source_id, 'server_epoch': server_epoch,
-            'dataset_id': dataset, 'last_activity_ms': last_activity, 'as_of_ms': now, 'coverage': coverage, 'turns': turns, 'hands': hands,
+            **read_profile_meta(home), 'evidence_version': 3, 'authoritative': authoritative,
+            'source_id': source_id, 'server_epoch': server_epoch, 'dataset_id': dataset,
+            'last_activity_ms': last_activity, 'as_of_ms': now, 'coverage': coverage, 'turns': turns, 'hands': hands,
             'children': children, 'background_parents': parents}
 
 
