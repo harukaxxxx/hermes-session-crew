@@ -27,6 +27,8 @@ const assertNext=async(name,options,expected,why)=>{
  assert.deepEqual(await starts(),expected,why)
  await page.clock.resume()
 }
+const loading=page.getByText('Loading sessions…')
+const cached=(name,kind='recent',at=7)=>page.evaluate(([name,kind,at])=>window.officeClient.getQueryCache().findAll({queryKey:['sessioncrew',kind]}).filter(q=>q.queryKey[at]===name&&q.state.data).length,[name,kind,at])
 const visible=hidden=>page.evaluate(hidden=>window.setHidden(hidden),hidden)
 const routes=async()=>{
  await page.waitForFunction(()=>typeof window.releaseRoutes==='function')
@@ -42,7 +44,7 @@ try{
   Object.defineProperty(document,'visibilityState',{get:()=>hidden?'hidden':'visible'})
   Object.defineProperty(document,'hidden',{get:()=>hidden})
   window.setHidden=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'))}
-  window.fixtureProfileNames=['Mika','Aster','Nova','Iris','Orin','Jules','Rogue']
+  window.fixtureProfileNames=['Mika','Aster','Nova','Iris','Orin','Jules','Kira','Rogue']
   window.fixtureProfileRoutes=()=>new Promise(resolve=>{
    window.releaseRoutes=()=>{
     delete window.releaseRoutes
@@ -69,24 +71,25 @@ try{
  await page.goto(url+'&hidden')
  await avatar('Mika').waitFor()
  const displayed=await page.locator('[data-profile-rail] button[aria-label]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label').split(' ·')[0]))
- assert.deepEqual(displayed,['Mika','Aster','Nova','Iris','Orin','Jules','Rogue'])
+ assert.deepEqual(displayed,['Mika','Aster','Nova','Iris','Orin','Jules','Kira','Rogue'])
  await visible(false)
  await quiet([],'routes have not resolved')
  await visible(true);await routes()
  await quiet([],'a ready but hidden page does not start a warm')
  await visible(false)
- try{await pending('Mika')}catch(error){throw Error('expected the first displayed owner to prewarm before any click',{cause:error})}
- const first=[1,'Mika','background']
- await quiet([first],'a slow warm holds the next owner')
+ try{await pending('Nova')}catch(error){throw Error('expected the first three displayed owners to prewarm before any click',{cause:error})}
+ const first=[[1,'Mika','background'],[1,'Aster','background'],[1,'Nova','background']]
+ await quiet(first,'three slow warms hold the next owner')
+ assert.deepEqual((await allCalls()).filter(c=>c[1]==='Mika'),[[1,'Mika','stored'],[1,'Mika','live']],'the live list does not wait for the stored one')
  assert.equal(await page.evaluate(()=>window.officeClient.getQueryCache().findAll({queryKey:['sessioncrew','projects']}).length),0)
- await avatar('Nova').click({button:'right'});await pending('Nova')
- assert.deepEqual(await starts(),[first,[1,'Nova','foreground']],'a later click takes the foreground path before the warm finishes')
+ await avatar('Iris').click({button:'right'});await pending('Iris')
+ const clicked=[...first,[1,'Iris','foreground']]
+ assert.deepEqual(await starts(),clicked,'a click takes the foreground path while the warm budget is full')
  await dismissMenu()
  await finish('Mika')
- await quiet([first,[1,'Nova','foreground']],'closing the menu does not unblock warming while the foreground request remains active')
- const throughAster=[first,[1,'Nova','foreground'],[1,'Aster','background']]
- await assertNext('Nova',{},throughAster,'Aster starts without a cooldown after the foreground list settles')
- await pending('Aster')
+ await quiet(clicked,'the foreground request counts against the budget')
+ const throughOrin=[...clicked,[1,'Orin','background']]
+ await assertNext('Nova',{},throughOrin,'Orin starts without a cooldown after a slot frees up')
  const reusedCalls=async()=>(await allCalls()).filter(([,name])=>name==='Mika'||name==='Nova')
  const beforeOpen=await reusedCalls()
  await avatar('Mika').click()
@@ -94,11 +97,11 @@ try{
  await closePanel()
  await avatar('Nova').click({button:'right'});await latest.waitFor()
  assert.equal(await latest.getAttribute('aria-disabled'),null)
- assert.deepEqual(await reusedCalls(),beforeOpen,'first warm panel and fresh compact open do not refetch Mika or Nova while Aster warms')
+ assert.deepEqual(await reusedCalls(),beforeOpen,'first warm panel and fresh compact open do not refetch')
  await dismissMenu()
  await avatar('Aster').click({button:'right'})
  await menu.getByRole('button',{name:'Loading latest...'}).waitFor()
- await quiet(throughAster,'the cold menu joins the existing same-owner warm')
+ await quiet(throughOrin,'the cold menu joins the existing same-owner warm')
  await finish('Aster');await latest.waitFor()
  assert.equal(await latest.getAttribute('aria-disabled'),null)
  assert.deepEqual((await allCalls()).filter(c=>c[1]==='Aster'),[[1,'Aster','stored'],[1,'Aster','live']])
@@ -107,15 +110,14 @@ try{
   const client=window.officeClient
   const recent=client.getQueryCache().findAll({queryKey:['sessioncrew','recent']}).find(q=>q.queryKey[7]==='Nova')
   client.setQueryData(recent.queryKey,recent.state.data,{updatedAt:Date.now()-10001})
-  window.fixtureProfiles=window.fixtureProfiles.filter(p=>p.name!=='Orin').reverse()
+  window.fixtureProfiles=window.fixtureProfiles.filter(p=>p.name!=='Jules').reverse()
   await client.refetchQueries({queryKey:['sessioncrew','roster']})
  })
- await avatar('Orin').waitFor({state:'detached'})
- await quiet(throughAster,'the open compact menu pauses new background work')
- const completed=[...throughAster,[1,'Iris','background'],[1,'Jules','background']]
- await dismissMenu();await pending('Iris')
- await assertNext('Iris',{error:true},completed,'Jules starts without a cooldown after the preceding warm fails')
- await pending('Jules');await finish('Jules');await idle()
+ await avatar('Jules').waitFor({state:'detached'})
+ await quiet(throughOrin,'the open compact menu pauses new background work')
+ const completed=[...throughOrin,[1,'Kira','background']]
+ await dismissMenu();await pending('Kira')
+ await finish('Orin',{error:true});await finish('Iris');await finish('Kira');await idle()
  await page.evaluate(async()=>{
   const client=window.officeClient
   for(const q of client.getQueryCache().findAll({queryKey:['sessioncrew','recent']})){
@@ -123,33 +125,59 @@ try{
   }
   await client.refetchQueries({queryKey:['sessioncrew','roster']})
  })
- await quiet(completed,'no loop, no removed or invalid owners, and no second automatic fetch for stale Nova')
- await avatar('Iris').click({button:'right'});await pending('Iris')
- assert.deepEqual(await starts(),[...completed,[1,'Iris','foreground']],'failed warm leaves a cold user retry')
- await finish('Iris',{error:true});await menu.getByRole('alert').getByText(/fixture cold list failure/).waitFor()
+ await quiet(completed,'no loop, no removed or invalid owners, and no second automatic fetch for stale lists')
+ await avatar('Orin').click({button:'right'});await pending('Orin')
+ const retried=[...completed,[1,'Orin','foreground']]
+ assert.deepEqual(await starts(),retried,'failed warm leaves a cold user retry')
+ await finish('Orin',{error:true});await menu.getByRole('alert').getByText(/fixture cold list failure/).waitFor()
  await dismissMenu()
- console.log('PASS ordered single pass, no overlap or cooldown between warms, immediate foreground, dedupe, first warm open, invalid/removed skips, stale skip and cold error')
+ console.log('PASS ordered warm of at most three, parallel lists, immediate foreground, dedupe, first warm open, invalid/removed skips, stale skip and cold error')
 
- await page.goto(url);await avatar('Mika').waitFor();await routes();await pending('Mika')
- await visible(true);await finish('Mika');await idle()
- assert.deepEqual(await allCalls(),[[1,'Mika','stored'],[1,'Mika','live']],'hide does not cancel the already-running shared list')
- await quiet([first],'hide stops the next dispatch')
+ // The host drops unobserved queries after five minutes; the last list must still open at once.
+ await page.clock.fastForward(6*60*1000)
+ assert.equal(await cached('Mika'),0,'the host has collected the unobserved list')
+ assert.equal(await cached('Mika','projects',3),1,'project labels outlive the default collection')
+ await avatar('Mika').click();await pending('Mika')
+ await rows.first().waitFor()
+ assert.equal(await rows.first().locator('strong').textContent(),'Mika session 1','a collected list opens with its last rows')
+ assert.equal(await loading.count(),0,'no loading message while the kept rows refresh')
+ assert.deepEqual(await starts(),[...retried,[1,'Mika','foreground']],'the opened list refreshes once')
+ await finish('Mika',{error:true})
+ await page.getByRole('alert').getByText(/fixture cold list failure/).waitFor()
+ assert.equal(await rows.count(),1,'a failed refresh keeps the last rows and reports the failure')
+ await closePanel()
+ console.log('PASS last list survives query collection, refreshes in place and reports a failed refresh')
+
+ await page.goto(url);await avatar('Mika').waitFor();await routes();await pending('Nova')
+ await visible(true);await finish('Mika');await finish('Aster');await finish('Nova');await idle()
+ const pair=name=>[[1,name,'stored'],[1,name,'live']]
+ assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(pair),'hide does not cancel the already-running shared lists')
+ await quiet(first,'hide stops the next dispatch')
  await avatar('Mika').click({button:'right'});await latest.waitFor()
  assert.equal(await latest.getAttribute('aria-disabled'),null)
- assert.deepEqual(await allCalls(),[[1,'Mika','stored'],[1,'Mika','live']],'first compact open uses prewarmed rows without another request')
+ assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(pair),'first compact open uses prewarmed rows without another request')
  await visible(false)
- await quiet([first],'show does not bypass the open compact menu')
- await dismissMenu();await pending('Aster')
+ await quiet(first,'show does not bypass the open compact menu')
+ await dismissMenu();await pending('Jules')
+ const second=[...first,...['Iris','Orin','Jules'].map(name=>[1,name,'background'])]
  await page.evaluate(()=>{window.fixtureSetProfile('away');window.fixtureSetProfile('Aster');window.nextActivation()})
  await routes()
- await finish('Aster')
- await pending('Mika',2)
- assert.deepEqual(await starts(),[first,[1,'Aster','background'],[2,'Mika','background']],'same-scope reactivation cannot dispatch the old queue')
- assert.deepEqual((await allCalls()).filter(c=>c[1]==='Aster'),[[1,'Aster','stored']],'scope loss prevents any further old-scope list requests')
- await visible(true);await finish('Mika',{epoch:2});await idle()
- const afterSwitch=[first,[1,'Aster','background'],[2,'Mika','background']]
- await quiet(afterSwitch,'hiding the new activation stops it too')
- await visible(false);await pending('Aster',2)
- await assertNext('Aster',{epoch:2},[...afterSwitch,[2,'Aster','background'],[2,'Nova','background']],'Nova starts without a cooldown after a successful warm')
- console.log('PASS visibility pause/resume, in-flight completion on hide, same-scope activation fencing and no cooldown after success')
+ await quiet(second,'requests of the previous activation still count against the budget')
+ await finish('Iris');await pending('Iris',2)
+ assert.deepEqual(await starts(),[...second,[2,'Iris','background']],'a new activation keeps recent lists and only reloads the one it had to reject')
+ await finish('Orin');await finish('Jules');await pending('Jules',2)
+ const reactivated=[...second,...['Iris','Orin','Jules'].map(name=>[2,name,'background'])]
+ await quiet(reactivated,'same-scope reactivation cannot dispatch the old queue')
+ await avatar('Mika').click();await pending('Mika',2)
+ assert.equal(await rows.first().locator('strong').textContent(),'Mika session 1','a new activation opens with the last rows')
+ assert.equal(await loading.count(),0,'no loading message after a new activation')
+ await finish('Mika',{epoch:2})
+ await rows.getByText('Mika session 2',{exact:true}).waitFor()
+ await closePanel()
+ for(const name of ['Iris','Orin','Jules'])await finish(name,{epoch:2})
+ await pending('Kira',2);await finish('Kira',{epoch:2});await idle()
+ await page.clock.fastForward(6*60*1000)
+ await page.evaluate(()=>window.nextActivation());await routes();await pending('Nova',3)
+ assert.deepEqual((await starts()).filter(([epoch])=>epoch===3),['Mika','Aster','Nova'].map(name=>[3,name,'background']),'an activation refreshes lists older than five minutes')
+ console.log('PASS visibility pause/resume, in-flight completion on hide, activation fencing, kept rows across activations and aged refresh')
 }finally{await browser.close()}

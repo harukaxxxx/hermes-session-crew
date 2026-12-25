@@ -38,7 +38,7 @@ try{
  calls=[];await recent.queryFn();assertPriority('session.list','background')
  calls=[];await recent.queryFn();assertPriority('session.list','background')
  // A rejected scoped request must not be retried unscoped.
- calls=[];legacy=true;await assert.rejects(recent.queryFn(),/Extra inputs/);assertPriority('session.list','background');assert.equal(calls.filter(c=>c[1]==='session.list').length,1);legacy=false
+ calls=[];legacy=true;await assert.rejects(recent.queryFn(),/Extra inputs/);assertPriority('session.list','background');assert.deepEqual(calls.filter(c=>c[1]==='session.list').map(c=>c[2].scope),['stored','live']);legacy=false
  failList=true;await React.act(async()=>client.refetchQueries({queryKey:['sessioncrew','recent']}))
  await until(()=>document.body.textContent.includes('fixture unavailable'))
  failList=false;calls=[]

@@ -132,7 +132,7 @@ try{
  await latestState('開啟最近',false);await waitForList()
  await latest.and(menu.locator(':focus')).waitFor()
  await latest.press('Enter');await latest.press('Enter')
- assert.equal(await openCount(),0);assert.equal(await listCount(),warmCalls+1,'queued clicks join the one deferred stored request')
+ assert.equal(await openCount(),0);assert.equal(await listCount(),warmCalls+2,'queued clicks join the one deferred stored/live refresh')
  await latest.press('Escape');await menu.waitFor({state:'detached'})
  await finishList();await waitForIdle()
  assert.equal(await openCount(),0,'dismissed refresh does not navigate')
@@ -199,7 +199,7 @@ try{
  assert.equal(await listCount(),beforeClick,'an open compact menu does not poll on expiry')
  await latest.press('Enter');await waitForList();await latest.press('Enter')
  assert.equal(await openCount(),beforeOpen,'expired click cannot open the old result while waiting')
- assert.equal(await listCount(),beforeClick+1)
+ assert.equal(await listCount(),beforeClick+2)
  await page.evaluate(()=>document.querySelector('[role="switch"][aria-label="Show Cron sessions"]').click())
  await page.waitForFunction(()=>document.querySelector('[role="switch"][aria-label="Show Cron sessions"]').getAttribute('aria-checked')==='true')
  await finishList();await menu.waitFor({state:'detached'})
@@ -224,7 +224,7 @@ try{
  assert.equal(await menu.getAttribute('aria-label'),'Aster')
  await latest.press('Escape');await menu.waitFor({state:'detached'})
 
- // An activation change cannot reuse the old rows or fulfill an old intent.
+ // An activation change keeps showing the old rows, but cannot open them or fulfill an old intent.
  await expire('Mika');await page.evaluate(()=>window.delayList='Mika')
  await right('Mika');await latestState('Open latest',false);await waitForList();await latest.press('Enter')
  await page.evaluate(()=>{
@@ -233,11 +233,14 @@ try{
   window.fixtureSessionTimes.Mika={'activation-2':100}
   window.fixtureSetActivation(2)
  })
- await latestState('Loading latest...',true);await waitForList()
- await finishList();await enabled(latest)
- await page.evaluate(()=>window.finishOldActivation());await waitForIdle()
+ await latestState('Open latest',false);await waitForList()
+ // Each finisher clears the shared hook, so keep the new one before settling the old request.
+ await page.evaluate(()=>{window.finishNewActivation=window.finishList;window.finishOldActivation()})
+ await page.waitForFunction(()=>window.officeClient.isFetching({queryKey:['sessioncrew','recent']})===1)
  assert.equal(await openCount(),beforeOpen+1,'old activation cannot navigate')
- await latest.press('Enter');await menu.waitFor({state:'detached'})
+ await latest.press('Enter');await latestState('Open latest',true)
+ assert.equal(await openCount(),beforeOpen+1,'the kept row is not opened while the new activation loads')
+ await page.evaluate(()=>window.finishNewActivation());await menu.waitFor({state:'detached'})
  assert.equal(await openCount(),beforeOpen+2)
  assert.equal(await page.evaluate(()=>window.openCalls.at(-1)[0]),'activation-2')
  console.log('PASS shared Recent cache: zero warm session.list calls, one stored/live pair per deferred refresh, current filters, failure/empty/dismiss/owner/activation fencing')
@@ -279,10 +282,10 @@ try{
  await quick();await latestState('載入最近...',true)
  assert.deepEqual(await mikaLists(),[])
  await page.evaluate(()=>window.finishRoutes());await waitForList()
- assert.deepEqual(await mikaLists(),['stored'])
- assert.deepEqual(await mikaPriorities(),['foreground'])
+ assert.deepEqual(await mikaLists(),['stored','live'])
+ assert.deepEqual(await mikaPriorities(),['foreground','foreground'])
  await quick();await latestState('載入最近...',true)
- assert.deepEqual(await mikaLists(),['stored'],'repeated double-click joins the held request')
+ assert.deepEqual(await mikaLists(),['stored','live'],'repeated double-click joins the held request')
  await expectOpens([])
  await finishList();await menu.waitFor({state:'detached'})
  await expectOpens(['mika-latest'])
@@ -311,7 +314,7 @@ try{
  })
  await quick();await menu.waitFor();await waitForList()
  await expectOpens(['mika-latest','mika-latest','mika-latest'])
- assert.deepEqual(await mikaLists(),['stored','live','stored'])
+ assert.deepEqual(await mikaLists(),['stored','live','stored','live'])
  await finishList();await menu.waitFor({state:'detached'})
  const opened=['mika-latest','mika-latest','mika-latest','new-first']
  await expectOpens(opened)
@@ -359,10 +362,10 @@ try{
 
  // If prewarm got there first, keep the same cache request and use its result.
  await page.goto(url+'&quickJoin');await waitForList()
- assert.deepEqual(await mikaLists(),['stored'])
- assert.deepEqual(await mikaPriorities(),['background'])
+ assert.deepEqual(await mikaLists(),['stored','live'])
+ assert.deepEqual(await mikaPriorities(),['background','background'])
  await quick();await latestState('載入最近...',true);await expectOpens([])
- assert.deepEqual(await mikaLists(),['stored'])
+ assert.deepEqual(await mikaLists(),['stored','live'])
  await finishList();await menu.waitFor({state:'detached'});await expectOpens(['mika-latest'])
  assert.deepEqual(await mikaLists(),['stored','live'])
  assert.deepEqual(await mikaPriorities(),['background','background'])

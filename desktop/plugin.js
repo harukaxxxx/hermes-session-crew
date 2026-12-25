@@ -495,7 +495,7 @@ async function recentData(owner,spawnPriority='background',botChat=false){
  const connection=host.state.connectionId.get(),profile=host.state.gatewayProfile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
  const dispose=[host.state.connectionId,host.state.gatewayProfile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.gatewayProfile.get()!==profile)changed=true}):null)
  const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
- try{return await recentDataScoped(owner,spawnPriority,sameScope,botChat)}finally{for(const off of dispose)if(typeof off==='function')off()}
+ try{const data=await recentDataScoped(owner,spawnPriority,sameScope,botChat);recentLast.set(recentLastKey(owner,botChat),{data,updatedAt:Date.now()});return data}finally{for(const off of dispose)if(typeof off==='function')off()}
 }
 const BOT_CHAT_TITLE='Bot Chat'
 const recentTime=row=>[row.last_active_at,row.last_active,row.updated_at,row.started_at].find(t=>Number.isFinite(t)&&t>0)??null
@@ -508,19 +508,21 @@ async function recentDataScoped(owner,spawnPriority,sameScope,botChat){
   return result
  }
  // The canonical picker projection includes last_active_at in Unix seconds.
- const stored=await list({limit:200,scope:'stored',picker:true})
+ // Independent reads share one round trip. Canonical Bot Chat is hidden from session.list; the public
+ // exact-title lookup returns only it (never group-chat rows) and resolves its compression lineage to
+ // the live tip. Its failure means no row.
+ const [stored,live,titled]=await Promise.all([
+  list({limit:200,scope:'stored',picker:true}),
+  list({limit:200,scope:'live',picker:true}),
+  botChat?list({title:BOT_CHAT_TITLE}).catch(()=>null):null
+ ])
  if(stored?.error)throw stored.error
  if(stored?.scope!=='stored'||!Array.isArray(stored.sessions))throw new LocalizedError('errors.sessionFormat')
- const live=await list({limit:200,scope:'live',picker:true})
  if(live?.error||live?.scope!=='live'||!Array.isArray(live.sessions))throw new LocalizedError('errors.liveSessionFormat')
  const seen=new Map(),unique=[]
  for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
- if(botChat){
-  // Canonical Bot Chat is hidden from session.list; the public exact-title lookup returns only it
-  // (never group-chat rows) and resolves its compression lineage to the live tip. Failure means no row.
-  let found=[]
-  try{const r=await list({title:BOT_CHAT_TITLE});if(!r?.error&&Array.isArray(r?.sessions))found=r.sessions}catch{}
-  for(const x of found){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
+ if(!titled?.error&&Array.isArray(titled?.sessions)){
+  for(const x of titled.sessions){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
  }
  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
  // Untimed rows retain their relative native order; unread is independent.
@@ -820,6 +822,15 @@ const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId
 const recentQueryKey=(scope,owner,botChat=false)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),botChat?'bot-chat':0]
 // Bot Chat rows come only from the canonical title lookup and follow showBotChat; group-chat rooms never list.
 const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?settings.showBotChat===true:row.sourceConflict||(settings.showCron||row.source!=='cron')&&row.source!=='bot_room'&&sourceVisible(row.source,settings.hiddenMessagingSources))
+// The host drops unobserved queries after five minutes and every activation starts new keys. Keep each
+// owner's last verified list outside the query cache so a bubble reopens with rows while it refreshes.
+const recentLast=new Map(),recentWarmAge=300000,recentWarmLimit=3
+const recentLastKey=(owner,botChat)=>JSON.stringify([...ownerRouteKey(owner),botChat])
+const recentWarm=(owner,botChat)=>Date.now()-(recentLast.get(recentLastKey(owner,botChat))?.updatedAt??0)<recentWarmAge
+// Kept rows start out expired: they are shown, but opening the latest one waits for this activation's list.
+const recentQuery=(scope,owner,botChat)=>({queryKey:recentQueryKey(scope,owner,botChat),initialData:()=>recentLast.get(recentLastKey(owner,botChat))?.data,initialDataUpdatedAt:0,retry:false,staleTime:recentStaleTime})
+// Project labels use activation-independent keys, so retaining the query itself is enough.
+const projectRetention=86400000
 const recentFresh=query=>query.status==='success'&&!query.isInvalidated&&Date.now()-query.dataUpdatedAt<recentStaleTime
 const avatarContextCss=`
 [data-avatar-context] > button {
@@ -844,7 +855,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
  const [page,setPage]=useState({baseCount,extra:0}),[atBottom,setAtBottom]=useState(false),[projectGeneration,setProjectGeneration]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),rowLock=useRef(false),latestIntent=useRef(null),quickStarted=useRef(false)
  if(page.baseCount!==baseCount)setPage({baseCount,extra:0})
  const count=baseCount*3+(page.baseCount===baseCount?page.extra:0)
- const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),queryKey=recentQueryKey([activeConnection,activeProfile,activation,generation],owner,botChat),intentKey=JSON.stringify(queryKey)
+ const botChat=settings.showBotChat===true,key=ownerRouteKey(owner),listQuery=recentQuery([activeConnection,activeProfile,activation,generation],owner,botChat),{queryKey}=listQuery,intentKey=JSON.stringify(queryKey)
  const menuIsCurrent=menu?.isCurrent
  function liveMenuOwner(){
   if(!owner||!menuIsCurrent()||activation!==null&&typeof sdk.gatewayActivationEpoch==='function'&&sdk.gatewayActivationEpoch()!==activation)return null
@@ -871,7 +882,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
  const queryState=()=>sdk.queryClient?.getQueryState?.(queryKey)
  // Consume the open/retry intent once; interval and focus callbacks stay background.
  const recentIntent=useRef(null)
- const q=useQuery({queryKey,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,botChat)},enabled:!!owner,retry:false,staleTime:recentStaleTime,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
+ const q=useQuery({...listQuery,queryFn:()=>{const priority=recentIntent.current===intentKey?'background':'foreground';recentIntent.current=intentKey;return recentData(owner,priority,botChat)},enabled:!!owner,refetchOnMount:true,refetchOnWindowFocus:!menu,refetchInterval:menu?false:15000})
  useEffect(()=>{if(q.data)recentIntent.current=intentKey},[intentKey,q.data])
  useEffect(()=>{
   if(latestIntent.current&&latestIntent.current.key!==intentKey){latestIntent.current=null;setBusy(false)}
@@ -883,7 +894,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
  const rows=recentRows(q.data,settings)
  const legacyActivity=useRowActivity(menu||protocol!==1?null:owner,rows),activity=projection?.states??legacyActivity
  const projectIntent=useRef(0)
- const projects=useQuery({queryKey:['sessioncrew','projects',...key,projectGeneration],queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner&&!menu,retry:false})
+ const projects=useQuery({queryKey:['sessioncrew','projects',...key,projectGeneration],queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner&&!menu,retry:false,gcTime:projectRetention})
  const routeStatus=phase==='loading'?tr('session.findingRoute'):localizeError(phase)||tr('common.connectionNotReady')
  const listStatus=q.isError?tr(!menu&&rows?.length?'session.refreshFailure':'session.loadFailure',localizeError(errorMessage(q.error,tr)||tr('errors.unknown'))):q.fetchStatus==='idle'||(menu&&q.fetchStatus==='paused')?tr('common.connectionNotReady'):tr('session.loading')
  const retryList=()=>jsx('button',{type:'button',disabled:q.isFetching,onClick:()=>void refetchRecent(),children:tr('common.retry')},'retry')
@@ -1239,7 +1250,7 @@ function Launchers({owner,ownerName,isCurrent,getLiveOwner,isLaunching,beginLaun
  const route=owner?.route, ownerScope=ownerRouteKey(owner)
  const queryKey=['sessioncrew','projects',...ownerScope,projectGeneration]
  const projectIntent=useRef(0)
- const projects=useQuery({queryKey,queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner,retry:false})
+ const projects=useQuery({queryKey,queryFn:()=>{const priority=projectIntent.current===projectGeneration?'background':'foreground';projectIntent.current=projectGeneration;return projectData(owner,priority)},enabled:!!owner,retry:false,gcTime:projectRetention})
  const key=JSON.stringify([owner?.connectionId,owner?.name,owner?.route])
  const launchKey=owner&&launchOwnerKey(owner),destination=owner&&launchDestination(owner)
  const launch=pending.current.get(launchKey),busy=!!launch?.inflight
@@ -2202,7 +2213,7 @@ function Settings({preferences}){
  return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
 }
 function useRecentPrewarm({connection,profile,activation,generation,owners,ready,selectedRef,botChat=false}){
- const latest=useRef(null),inFlight=useRef(false),wake=useRef(null)
+ const latest=useRef(null),wake=useRef(null)
  React.useLayoutEffect(()=>{
   const client=sdk.queryClient,cache=client?.getQueryCache?.()
   if(!profile||!client?.prefetchQuery||!client.getQueryState||!client.isFetching||!cache?.subscribe||typeof document==='undefined')return
@@ -2211,21 +2222,21 @@ function useRecentPrewarm({connection,profile,activation,generation,owners,ready
   let queue=null,timer=null,stopped=false
   const atoms=[host.state.connectionId,host.state.gatewayProfile]
   const sameScope=()=>!stopped&&matchesGatewayScope(connection,profile,activation,generation)
-  const canRun=()=>sameScope()&&latest.current?.ready&&document.visibilityState==='visible'&&navigator.onLine!==false&&!selectedRef.current&&!inFlight.current&&!client.isFetching({queryKey:prefix})
+  const canRun=()=>sameScope()&&latest.current?.ready&&document.visibilityState==='visible'&&navigator.onLine!==false&&!selectedRef.current&&client.isFetching({queryKey:prefix.slice(0,2)})<recentWarmLimit
   const clear=()=>{clearTimeout(timer);timer=null}
-  async function next(){
+  function next(){
    timer=null
    if(!canRun())return
    while(queue.length){
     const name=queue.shift(),owner=latest.current.owners.get(name)
     if(!owner||attempted.has(name))continue
-    const queryKey=recentQueryKey(scope,owner,botChat),state=client.getQueryState(queryKey)
+    const query=recentQuery(scope,owner,botChat),state=client.getQueryState(query.queryKey)
     if(state&&(state.fetchStatus!=='idle'||state.dataUpdateCount||state.errorUpdateCount))continue
-    attempted.add(name);inFlight.current=true
-    try{
-     // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
-     await client.prefetchQuery({queryKey,queryFn:()=>recentData(owner,'background',botChat),staleTime:recentStaleTime,retry:false,networkMode:'always'})
-    }finally{inFlight.current=false;wake.current?.()}
+    if(recentWarm(owner,botChat))continue
+    attempted.add(name)
+    // Do not leave an offline prefetch paused inside QueryClient to auto-start later.
+    void client.prefetchQuery({...query,queryFn:()=>recentData(owner,'background',botChat),networkMode:'always'})
+    pump()
     return
    }
   }
@@ -2234,13 +2245,14 @@ function useRecentPrewarm({connection,profile,activation,generation,owners,ready
    if(queue===null&&sameScope()&&latest.current?.ready)queue=[...latest.current.owners.keys()]
    if(!queue?.length||!canRun()){clear();return}
    // Yield to browser and query callbacks; recheck guards on the next turn.
-   if(timer===null)timer=setTimeout(()=>void next(),0)
+   if(timer===null)timer=setTimeout(next,0)
   }
   wake.current=pump
   const unsubscribe=cache.subscribe(event=>{
    const key=event.query?.queryKey
-   if(event.type!=='updated'||!key||!prefix.every((part,i)=>key[i]===part))return
-   if(event.action?.type==='fetch')attempted.add(key[prefix.length+1])
+   // Requests of an earlier activation hold the same budget, so their end also frees a slot here.
+   if(event.type!=='updated'||key?.[0]!==prefix[0]||key[1]!==prefix[1])return
+   if(event.action?.type==='fetch'&&prefix.every((part,i)=>key[i]===part))attempted.add(key[prefix.length+1])
    pump()
   })
   const unwatch=atoms.map(atom=>atom.subscribe?.(()=>{if(!sameScope()){stopped=true;clear()}}))
