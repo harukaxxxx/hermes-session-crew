@@ -131,7 +131,7 @@ try{
  assert.equal((await p.evaluate(()=>window.openCalls[0]))[1].route.profile,'Aster')
  console.log('PASS six labeled inputs in the native modal, focus and cancellation/IME, cross-status persistence and owner isolation, and nested project popup')
 
- // The SDK fixture uses real TanStack Query and its existing polling interval.
+ // Phrases rotate on their own clock: five 6 s ticks, whatever /status does meanwhile.
  await p.clock.install()
  await p.goto(pathToFileURL(path.resolve('tests/sdk-preview.html')).href+'?office')
  await avatar.click()
@@ -149,14 +149,16 @@ try{
   assert.equal(await accessible.textContent(),quoteLabel(defaultQuote),'cache deliveries are not status refreshes')
  }
  const start=(await statusQuery()).updates
- await statusQuery('refetch');await p.clock.runFor(30)
- assert.equal((await statusQuery()).updates,start+1)
- assert.equal(await accessible.textContent(),quoteLabel(defaultQuote))
- for(let i=2;i<=5;i++){
-  await p.clock.runFor(5000)
-  assert.equal((await statusQuery()).updates,start+i,'the existing interval sampled exactly once')
-  assert.equal(await accessible.textContent(),quoteLabel(i===5?workingDefaults[2]:defaultQuote),`default quote after ${i} successful status refreshes`)
+ for(let i=1;i<=5;i++){
+  await statusQuery('refetch');await p.clock.runFor(30)
+  assert.equal((await statusQuery()).updates,start+i)
+  assert.equal(await accessible.textContent(),quoteLabel(defaultQuote),'successful status refreshes do not advance')
  }
+ // Less than one tick passed before this point, so 24 s ends after the fourth tick and 6 s more adds the fifth.
+ await p.clock.runFor(24000)
+ assert.equal(await accessible.textContent(),quoteLabel(defaultQuote),'four ticks keep the phrase')
+ await p.clock.runFor(6000)
+ assert.equal(await accessible.textContent(),quoteLabel(workingDefaults[2]),'the fifth tick rotates the phrase')
  await statusQuery('fail');await p.clock.runFor(30)
  const unknownDefault='我這邊還沒有狀態可回報。'
  assert.equal(await accessible.textContent(),quoteLabel(unknownDefault),'status change draws from that state’s defaults')
@@ -171,5 +173,5 @@ try{
  await p.getByRole('button',{name:'Aster · 狀態 未知'}).click()
  await waitForQuote('我的狀態暫時沒顯示。')
  assert.deepEqual(await stored(),[],'rotating and reopening the defaults does not write storage')
- console.log('PASS random defaults change on the fifth shared /status success, skip cache updates and failures, and exclude the last phrase on reopen without writing storage')
+ console.log('PASS random defaults change every 30 s, ignore status refreshes, cache updates and failures, and exclude the last phrase on reopen without writing storage')
 }finally{await browser.close()}
