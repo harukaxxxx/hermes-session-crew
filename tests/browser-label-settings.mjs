@@ -220,7 +220,7 @@ try{
  // Ten labels in the row menu of a short window.
  const short=await openPage('gallery',{labels:ten(i=>i?'標籤 '+i:wide),marks:{id0:'l0'},height:320});await short.open();await short.item('Release checklist').locator('[data-session-menu]').click();await short.menu.waitFor();await settled(short.menu)
  const menuBox=await short.menu.boundingBox();assert.ok(inside(menuBox,{x:0,y:0,width:1200,height:320}),JSON.stringify(menuBox));assert.equal(await short.menu.getByRole('menuitemcheckbox').count(),10);await short.shot('menu-ten')
- const last=short.menu.getByText('分支',{exact:true});await last.scrollIntoViewIfNeeded();assert.ok(inside(await last.boundingBox(),menuBox));await short.page.close()
+ const last=short.menu.getByText('刪除',{exact:true});await last.scrollIntoViewIfNeeded();assert.ok(inside(await last.boundingBox(),menuBox));await short.page.close()
 
  // No labels at all.
  const none=await openPage('settings&composer=portal',{labels:[]});await none.add.waitFor();await none.strip.waitFor({state:'detached'});await none.open();await none.item('Release checklist').locator('[data-session-menu]').click()

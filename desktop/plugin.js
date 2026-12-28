@@ -252,9 +252,12 @@ const messages = {
       currentLabel: label => `Label: ${label}`,
       showLabel: (label, count) => `Show only ${label} (${count})`,
       menu: title => `Session actions for ${title}`,
-      rename: "Rename", pin: "Pin", unpin: "Unpin", markUnread: "Mark as unread", markRead: "Mark as read", copyId: "Copy ID", branch: "Branch",
+      rename: "Rename", pin: "Pin", unpin: "Unpin", markUnread: "Mark as unread", markRead: "Mark as read", copyId: "Copy ID", branch: "Branch", delete: "Delete",
       pinned: "Pinned", unread: "Unread",
       renameTitle: "Rename session", name: "Session name",
+      deleteTitle: "Delete session?",
+      deleteTarget: title => `This will permanently delete “${title}”. This cannot be undone.`,
+      deleting: "Deleting…", deleted: "Session deleted",
       actionTarget: (title, owner) => `Session “${title}” · profile ${owner}`,
       labelFailure: error => `Could not save the label: ${error}`,
       unreadFailure: error => `Could not save the read state: ${error}`,
@@ -262,6 +265,9 @@ const messages = {
       pinFailure: error => `Could not change the pin: ${error}`,
       branchFailure: error => `Could not branch the session: ${error}`,
       branchUnknown: error => `The branch may have been created, but no reply arrived. The list was refreshed; check it before branching again. ${error}`,
+      deleteFailure: error => `Could not delete the session: ${error}`,
+      deleteBusy: () => "This session is still running or has queued work. Stop it, then delete it.",
+      deleteUnknown: error => `The session may have been deleted, but no reply arrived. The list was refreshed; check it before deleting again. ${error}`,
       copyFailure: error => `Could not copy the session ID: ${error}`,
     },
   },
@@ -510,9 +516,12 @@ const messages = {
       currentLabel: label => `標籤：${label}`,
       showLabel: (label, count) => `只顯示「${label}」（${count}）`,
       menu: title => `「${title}」的工作階段操作`,
-      rename: "重新命名", pin: "釘選", unpin: "取消釘選", markUnread: "標記為未讀", markRead: "標記為已讀", copyId: "複製 ID", branch: "分支",
+      rename: "重新命名", pin: "釘選", unpin: "取消釘選", markUnread: "標記為未讀", markRead: "標記為已讀", copyId: "複製 ID", branch: "分支", delete: "刪除",
       pinned: "已釘選", unread: "未讀",
       renameTitle: "重新命名工作階段", name: "工作階段名稱",
+      deleteTitle: "刪除工作階段？",
+      deleteTarget: title => `這將永久刪除「${title}」，且無法復原。`,
+      deleting: "正在刪除…", deleted: "工作階段已刪除",
       actionTarget: (title, owner) => `工作階段「${title}」・設定檔 ${owner}`,
       labelFailure: error => `標籤無法儲存：${error}`,
       unreadFailure: error => `已讀狀態無法儲存：${error}`,
@@ -520,6 +529,9 @@ const messages = {
       pinFailure: error => `釘選無法變更：${error}`,
       branchFailure: error => `工作階段無法分支：${error}`,
       branchUnknown: error => `分支可能已經建立，但沒有收到回覆。清單已重新整理，請先查看再決定是否重試。${error}`,
+      deleteFailure: error => `工作階段無法刪除：${error}`,
+      deleteBusy: () => "這個工作階段仍在執行或有排隊中的工作，請先停止再刪除。",
+      deleteUnknown: error => `工作階段可能已經刪除，但沒有收到回覆。清單已重新整理，請先查看再決定是否重試。${error}`,
       copyFailure: error => `無法複製工作階段 ID：${error}`,
     },
   },
@@ -633,7 +645,7 @@ async function sendSessionMutation(owner,id,operation,payload){
  const key=sessionWriteKey(owner,id)
  const send=async()=>{
   const {revision,generation}=sessionFences.get(key)||{revision:0,generation:0}
-  const result=await requestOwner(owner,'session.mutate',{session_id:id,request_id:sdk.randomUuid(),expected_revision:revision,...(operation==='branch'?{expected_generation:generation}:{}),operation,payload,profile:owner.route.targetProfile},'foreground')
+  const result=await requestOwner(owner,'session.mutate',{session_id:id,request_id:sdk.randomUuid(),expected_revision:revision,...(['branch','delete'].includes(operation)?{expected_generation:generation}:{}),operation,payload,profile:owner.route.targetProfile},'foreground')
   if(result?.error)throw result.error
   if(sequence(result?.revision))sessionFences.set(key,{revision:result.revision,generation:sequence(result.execution_generation)?result.execution_generation:generation})
   return result
@@ -932,9 +944,10 @@ const recentLastKey=(owner,botChat)=>JSON.stringify([...ownerRouteKey(owner),bot
 // A confirmed row change outdates every list request that started before it.
 const recentRevisions=new Map()
 const recentOwnerFilter=owner=>{const route=JSON.stringify(ownerRouteKey(owner));return {predicate:({queryKey:k})=>k[0]==='sessioncrew'&&k[1]==='recent'&&JSON.stringify(k.slice(6,-1))===route}}
+// A null patch removes the row.
 async function patchRecent(owner,id,patch){
  const key=JSON.stringify(ownerRouteKey(owner)),filter=recentOwnerFilter(owner),client=sdk.queryClient
- const change=data=>data&&{...data,rows:data.rows.map(row=>row.id===id?{...row,...patch}:row)}
+ const change=data=>data&&{...data,rows:patch?data.rows.map(row=>row.id===id?{...row,...patch}:row):data.rows.filter(row=>row.id!==id)}
  recentRevisions.set(key,(recentRevisions.get(key)||0)+1)
  for(const botChat of [false,true]){const last=recentLastKey(owner,botChat),kept=recentLast.get(last);if(kept)recentLast.set(last,{...kept,data:change(kept.data)})}
  await client?.cancelQueries?.(filter)
@@ -1359,12 +1372,12 @@ function useSessionRowActions({owner,panel,rows,marks,completion,isUnread,open,s
   if(target&&(!inScope(target)||!rows?.some(row=>row.id===target.row.id)||kind==='menu'&&!target.trigger?.isConnected)){clearLayer();setMenuId(null);setDialog(null)}
  })
  const fail=(target,key,error)=>{if(inScope(target))setError({message:()=>tr(key,errorMessage(error,tr)||tr('errors.unknown'))})}
- async function run(target,operation,payload,done,failure){
+ async function run(target,operation,payload,done,failure,report=fail){
   const key=sessionWriteKey(target.owner,target.row.id)
   if(!inScope(target)||sessionActionsRunning.has(key))return
   sessionActionsRunning.add(key);refresh(n=>n+1);setError('')
   try{await done(await mutateSession(target.owner,target.row.id,operation,payload))}
-  catch(error){fail(target,typeof failure==='function'?failure(error):failure,error)}
+  catch(error){report(target,typeof failure==='function'?failure(error):failure,error)}
   finally{sessionActionsRunning.delete(key);refresh(n=>n+1)}
  }
  const rename=(target,title)=>run(target,'rename',{title},result=>patchRecent(target.owner,target.row.id,{title:typeof result?.title==='string'&&result.title?result.title:title}),'session.renameFailure')
@@ -1381,15 +1394,41 @@ function useSessionRowActions({owner,panel,rows,marks,completion,isUnread,open,s
   refreshList(target)
   return 'session.branchUnknown'
  })
+ // The native dialog shows what this throws and stays open.
+ const remove=async target=>{
+  if(!inScope(target)||sessionActionsRunning.has(sessionWriteKey(target.owner,target.row.id)))throw Error(tr('errors.connectionChanged'))
+  await run(target,'delete',{},result=>deleted(target,result),error=>deleteFailure(target,error),(_target,key,error)=>{throw Error(tr(key,errorMessage(error,tr)||tr('errors.unknown')))})
+ }
+ function deleted(target,result){
+  void patchRecent(target.owner,target.row.id,null)
+  // Its unread records would otherwise keep the avatar's red dot with no row left to clear it.
+  readCompletion(target.row)
+  marks?.refresh()
+  leaveDeleted(target,new Set([target.row.id,...(Array.isArray(result?.deleted_ids)?result.deleted_ids:[])]))
+ }
+ // Only the chat in view moves on, to the session that a double-click on the avatar would open.
+ function leaveDeleted(target,gone){
+  const viewed=host.state.focusedSessionOwner?.get?.(),{connectionId,route}=target.owner
+  if(!inScope(target)||!gone.has(host.state.focusedStoredSessionId?.get?.())||viewed&&(viewed.connectionId!==connectionId||viewed.profile!==route.profile))return
+  const next=rows?.find(row=>!gone.has(row.id))
+  if(next)void open(next.id)
+  else void host.newChat?.({...route}).catch(error=>fail(target,'session.openFailure',error))
+ }
+ function deleteFailure(target,error){
+  if(['session_busy','unknown_execution'].includes(error?.data?.reason))return 'session.deleteBusy'
+  refreshList(target)
+  return error instanceof LocalizedError||error?.data!=null||error?.code!=null?'session.deleteFailure':'session.deleteUnknown'
+ }
  async function copyId(target){
   setError('')
   try{if(typeof sdk.writeClipboardText==='function')await sdk.writeClipboardText(target.row.id);else await navigator.clipboard.writeText(target.row.id)}
   catch(error){fail(target,'session.copyFailure',error)}
  }
  function mark(target,change,failure){setError('');void change().catch(error=>fail(target,failure,error))}
+ const readCompletion=row=>void (completion.ackSession?completion.ackSession(owner,row.id):completion.ack(owner,row.id,completion.watermark(owner,row.id,true)))
  function setRead(target,row,read){
   if(!read){mark(target,()=>marks.markUnread(owner,row),'session.unreadFailure');return}
-  void (completion.ackSession?completion.ackSession(owner,row.id):completion.ack(owner,row.id,completion.watermark(owner,row.id,true)))
+  readCompletion(row)
   if(marks)mark(target,()=>marks.clearUnread(owner.route.targetProfile,row.id),'session.unreadFailure')
  }
  function menu(row,busy){
@@ -1399,7 +1438,7 @@ function useSessionRowActions({owner,panel,rows,marks,completion,isUnread,open,s
   const editor=['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription','DialogFooter','Button','Input'].every(k=>sdk[k])
   let button=null
   const item=(key,text,icon,disabled,act,extra,end)=>jsxs(sdk.DropdownMenuItem,{...extra,disabled,onSelect:()=>{const target=layer.current?.target;if(target?.row.id===row.id&&inScope(target))act(target)},children:[icon,text,end]},key)
-  const action=(key,icon,disabled,act)=>item(key,tr('session.'+key),jsx(sdk.Codicon,{name:icon,size:'0.875rem','aria-hidden':true}),disabled,act)
+  const action=(key,icon,disabled,act,extra)=>item(key,tr('session.'+key),jsx(sdk.Codicon,{name:icon,size:'0.875rem','aria-hidden':true}),disabled,act,extra)
   return jsxs(sdk.DropdownMenu,{modal:false,open:menuId===row.id,onOpenChange:show=>{
    if(show){if(panel.dialogActive.current||layer.current?.kind==='dialog')return;setLayer('menu',capture(row,button));setMenuId(row.id)}
    else{setMenuId(id=>id===row.id?null:id);if(layer.current?.kind==='menu'&&layer.current.target.row.id===row.id)clearLayer()}
@@ -1408,17 +1447,25 @@ function useSessionRowActions({owner,panel,rows,marks,completion,isUnread,open,s
    jsxs(sdk.DropdownMenuContent,{align:'end','aria-label':tr('session.menu',title),style:{zIndex:51},onCloseAutoFocus:e=>{if(layer.current?.kind==='dialog'||!panel.isCurrent())e.preventDefault()},children:[
     ...labelItems(tr,item,labels,label,!marks?.ready,(target,next)=>mark(target,()=>marks.setLabel(owner,row,next),'session.labelFailure')),
     labels.length?jsx(sdk.DropdownMenuSeparator,{},'actions'):null,
-    row.botChat?null:action('rename','edit',!writable||!editor,target=>{setLayer('dialog',target);setDialog(target)}),
+    row.botChat?null:action('rename','edit',!writable||!editor,target=>openDialog('rename',target)),
     row.botChat?null:action(row.pinned?'unpin':'pin','pin',!writable,target=>void pin(target,!row.pinned)),
     unread?action('markRead','mail-read',false,target=>setRead(target,row,true)):action('markUnread','mail',!marks?.ready,target=>setRead(target,row,false)),
     action('copyId','copy',false,target=>void copyId(target)),
     row.botChat?null:jsx(sdk.DropdownMenuSeparator,{},'work'),
-    row.botChat?null:action('branch','repo-forked',!writable,target=>void branch(target))
+    row.botChat?null:action('branch','repo-forked',!writable,target=>void branch(target)),
+    row.botChat?null:jsx(sdk.DropdownMenuSeparator,{},'danger'),
+    row.botChat?null:action('delete','trash',!writable||!sdk.ConfirmDialog,target=>openDialog('delete',target),{variant:'destructive'})
    ]})
   ]})
  }
  const closeDialog=()=>{clearLayer();setDialog(null)}
- return {menu,dialog:dialog?jsx(SessionRenameDialog,{target:dialog,close:closeDialog,valid:()=>inScope(dialog),restoreFocus:e=>{e.preventDefault();if(inScope(dialog))dialog.trigger?.focus({preventScroll:true})},onSave:title=>{if(layer.current?.target!==dialog||!inScope(dialog))return;closeDialog();void rename(dialog,title)}}):null}
+ const openDialog=(kind,target)=>{const next={...target,kind};setLayer('dialog',next);setDialog(next)}
+ const restoreFocus=()=>{if(inScope(dialog))dialog.trigger?.focus({preventScroll:true})}
+ // The host's dialog has no focus hook; its focus trap is gone after this turn.
+ const closeConfirm=()=>{closeDialog();setTimeout(restoreFocus)}
+ return {menu,dialog:!dialog?null:dialog.kind==='delete'
+  ?jsx(sdk.ConfirmDialog,{open:true,destructive:true,title:tr('session.deleteTitle'),description:tr('session.deleteTarget',dialog.title),confirmLabel:tr('session.delete'),busyLabel:tr('session.deleting'),doneLabel:tr('session.deleted'),onClose:closeConfirm,onConfirm:()=>remove(dialog)})
+  :jsx(SessionRenameDialog,{target:dialog,close:closeDialog,valid:()=>inScope(dialog),restoreFocus:e=>{e.preventDefault();restoreFocus()},onSave:title=>{if(layer.current?.target!==dialog||!inScope(dialog))return;closeDialog();void rename(dialog,title)}})}
 }
 
 function ProjectDialog({owner:ownerProp,ownerName,isCurrent,onClose,onCreated,onRefresh,unknownProjects}){
@@ -1911,7 +1958,7 @@ function useMarks(rest,{connection,profile,epoch,generation},subscribe){
  return {ready,failed,outdated:q.data?!stored:failed&&missingRoute(q.error),autoOutdated:!!stored?.length&&stored.every(l=>l.auto===undefined),connection,routes,marks,labels,change,editLabel,latest,targetOf,refresh:()=>void client?.invalidateQueries?.({queryKey})}
 }
 function useSessionMarks(rest,scope,{showCron,hiddenMessagingSources},subscribe){
- const {ready,connection,routes,marks,labels,change,latest,targetOf}=useMarks(rest,scope,subscribe)
+ const {ready,connection,routes,marks,labels,change,latest,targetOf,refresh}=useMarks(rest,scope,subscribe)
  const index=React.useMemo(()=>new Map(marks.flatMap(m=>m.ids.map(id=>[JSON.stringify([m.profile,id]),m]))),[marks])
  const visible=m=>m.unread&&(showCron||m.source!=='cron')&&m.source!=='bot_room'&&sourceVisible(m.source,hiddenMessagingSources)
  async function setUnread(target,id,source,unread){
@@ -1936,7 +1983,7 @@ function useSessionMarks(rest,scope,{showCron,hiddenMessagingSources},subscribe)
   if(!mark||targetOf(from.owner)===target&&mark.ids.includes(from.id))return
   void clearUnread(target,id).catch(()=>{})
  },[focusKey,ready,scope.connection,scope.profile,scope.epoch,scope.generation])
- return {ready,labels,clearUnread,
+ return {ready,labels,clearUnread,refresh,
   find:(owner,id)=>index.get(JSON.stringify([rowTarget(owner),id])),
   hasUnread:target=>marks.some(m=>m.profile===target&&visible(m)),
   canClear:owner=>{const target=rowTarget(owner);return ready&&marks.some(m=>m.profile===target&&m.unread)},

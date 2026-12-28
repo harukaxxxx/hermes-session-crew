@@ -11,7 +11,10 @@ import { QueryClient } from '@tanstack/react-query'
 export { useQuery } from '@tanstack/react-query'
 export const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
-import {useSyncExternalStore} from 'react'
+import {createElement,lazy,Suspense,useSyncExternalStore} from 'react'
+// The dialog's module starts the host's shell theme, which restyles every icon. Load it on first use only.
+const LazyConfirmDialog=lazy(()=>import('@/components/ui/confirm-dialog.tsx').then(m=>({default:m.ConfirmDialog})))
+export const ConfirmDialog=props=>createElement(Suspense,{fallback:null},createElement(LazyConfirmDialog,props))
 // Existing visual baselines are Traditional Chinese. Tests can opt into the
 // plugin's English default with ?locale=en; use the public SDK i18n contract.
 let fixtureLocale=new URLSearchParams(location.search).get('locale')||'zh-hant';const localeListeners=new Set();window.fixtureSetLocale=value=>{fixtureLocale=value;for(const notify of localeListeners)notify()}

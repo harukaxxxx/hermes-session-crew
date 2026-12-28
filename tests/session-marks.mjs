@@ -16,6 +16,7 @@ const menus=(React,client,host)=>{
   DropdownMenuSeparator:()=>h('hr'),
   DropdownMenuItem:({children,onSelect,disabled,...props})=>{const menu=React.useContext(Menu);return h('button',{role:'menuitem',...props,disabled,onClick:()=>{onSelect?.();menu.set(false)}},children)},
   ...(composerSlot?{COMPOSER_AREAS:{top:'composer.top'},useComposerSession:()=>React.useContext(Composer)}:{}),
+  ConfirmDialog:({title,description,confirmLabel,onConfirm,onClose})=>{const [error,setError]=React.useState('');return h('section',{'data-confirm':true},h('h2',null,title),h('p',null,description),error&&h('p',{role:'alert'},error),h('button',{onClick:onClose},'Cancel'),h('button',{onClick:async()=>{try{await onConfirm();onClose()}catch(e){setError(e.message)}}},confirmLabel))},
   Dialog:({children})=>children,DialogContent:pass('section'),DialogHeader:pass('header'),DialogTitle:pass('h2'),DialogDescription:pass('p'),DialogFooter:pass('footer'),Input:pass('input'),Button:({variant,size,...props})=>h('button',props)}
 }
 let betaTarget='beta',uuid=0,copied=[],opened=[],stored=new Map(),posts=[],mutations=[],labels,labelPosts=[],labelGate=null,labelError=null,gate=null,postGate=null,postError=null,missing=false,mutate,sessions,events=[],strips=[],notices=[],composerSlot=true,hostEvents=false,Composer,createElement
@@ -209,6 +210,54 @@ await scenario('branch opens its session; a lost reply is reported once',async f
  await f.choose('One','Branch');await until(()=>opened.length===1);assert.equal(opened[0][0],'branched');await until(()=>!f.row('One'))
 })
 
+await scenario('delete asks first, then removes the row and its unread state',async f=>{
+ const dialog=()=>document.querySelector('[data-confirm]'),press=text=>act(async()=>[...dialog().querySelectorAll('button')].find(x=>x.textContent===text).click())
+ await until(()=>f.saved['completion-snapshot-v3']);await f.open('alpha');await f.settle()
+ events.push({seq:1,turn_hash:'h',session_id:'one',group:'one',session_source:'cli',session_kind:'normal',outcome:'completed'})
+ await f.refresh('completion-snapshot');await until(()=>f.dot('One')&&f.avatarDot('alpha'))
+ await f.choose('One','Delete');assert.match(dialog().textContent,/permanently delete “One”.*cannot be undone/);assert.deepEqual(mutations,[],'nothing is sent before the answer')
+ await press('Cancel');assert.equal(dialog(),null);assert.deepEqual(mutations,[]);assert.ok(f.row('One'))
+ // The first fence is unknown, and a list request that started before the write must not bring the row back.
+ let release;const list=f.host.requestProfile;let hold=true
+ f.host.requestProfile=async(route,method,params,...rest)=>{const value=await list(route,method,params,...rest);if(hold&&method==='session.list')await new Promise(r=>{const old=release;release=()=>{old?.();r()}});return value}
+ void f.client.refetchQueries({queryKey:['sessioncrew','recent'],type:'active'});await f.settle()
+ mutate=p=>{if(p.expected_revision!==7)throw fence('revision_conflict',7,3);sessions.alpha=sessions.alpha.filter(x=>x.id!=='one');stored.delete('one');return {revision:8,execution_generation:3,deleted_ids:['one']}}
+ await f.choose('One','Delete');await press('Delete');await until(()=>!f.row('One'));hold=false;await act(async()=>release());await f.settle()
+ assert.ok(!f.row('One'));assert.ok(f.row('Two'));assert.equal(f.alert(),'')
+ assert.deepEqual(mutations.map(({params:p})=>[p.session_id,p.operation,p.payload,p.expected_revision,p.expected_generation,p.profile]),[['one','delete',{},0,0,'alpha'],['one','delete',{},7,3,'alpha']])
+ await until(()=>!f.avatarDot('alpha'));assert.deepEqual(opened,[])
+},()=>stored.set('one',sent('one',{label:'done',unread:true})))
+
+const deleteRow=async(f,title,ids)=>{
+ const id=Object.values(sessions).flat().find(x=>x.title===title).id;mutate=(p,route)=>{sessions[route.profile]=sessions[route.profile].filter(x=>x.id!==id);return {revision:1,execution_generation:1,deleted_ids:ids??[id]}}
+ await f.choose(title,'Delete');await act(async()=>[...document.querySelectorAll('[data-confirm] button')].find(x=>x.textContent==='Delete').click());await until(()=>!f.row(title));await f.settle()
+}
+await scenario('deleting the chat in view opens the most recent one left',async f=>{
+ await f.focus('alpha','one');await f.open('alpha');await deleteRow(f,'One')
+ assert.deepEqual(opened.map(x=>[x[0],x[1].route.profile]),[['two','alpha']],'by activity, not the pinned one')
+})
+await scenario('deleting a chat opened under an earlier id of its lineage also moves on',async f=>{
+ await f.focus('alpha','root');await f.open('alpha');await deleteRow(f,'Two',['two','root']);assert.deepEqual(opened.map(x=>x[0]),['one'])
+})
+await scenario('deleting another chat leaves the view alone',async f=>{
+ await f.focus('alpha','two');await f.open('alpha');await deleteRow(f,'One');assert.deepEqual(opened,[]);assert.ok(f.row('Two'),'the list stays open')
+ await f.focus('beta','two');await deleteRow(f,'Two');assert.deepEqual(opened,[],'the same ID in another profile is another chat')
+})
+await scenario('deleting the last chat starts a new one in its profile',async f=>{
+ const drafts=[];f.host.newChat=async route=>{drafts.push(route.profile)};await f.focus('beta','b-one');await f.open('beta');await until(()=>f.row('Beta one'));await deleteRow(f,'Beta one')
+ assert.deepEqual(drafts,['beta']);assert.deepEqual(opened,[])
+})
+
+await scenario('a refused or unanswered delete keeps the row and is sent once',async f=>{
+ await f.open('alpha');const press=text=>act(async()=>[...document.querySelectorAll('[data-confirm] button')].find(x=>x.textContent===text).click()),remove=async()=>{await f.choose('One','Delete');await press('Delete')}
+ const lists=()=>f.calls.filter(x=>x.method==='session.list').length
+ for(const [error,text] of [[fence('session_busy',1,1),/still running or has queued work/],[fence('unknown_execution',1,1),/still running or has queued work/],[fence('permission_denied',1,1),/Could not delete the session: permission_denied/],[Error('request timed out'),/may have been deleted/]]){
+  mutations=[];mutate=()=>{throw error};const before=lists();await remove();await until(()=>text.test(f.alert()));assert.equal(mutations.length,1);assert.ok(f.row('One'))
+  if(!/still running/.test(f.alert()))await until(()=>lists()>before)
+  await press('Cancel');assert.equal(f.alert(),'')
+ }
+})
+
 await scenario('owner routing',async f=>{
  await f.open('beta');await until(()=>f.row('Beta one'));await f.choose('Beta one','Pin');await until(()=>mutations.length===1)
  assert.equal(mutations[0].route.profile,'beta');assert.equal(mutations[0].params.profile,'beta-backend')
@@ -221,7 +270,7 @@ await scenario('owner routing',async f=>{
 await scenario('a late result leaves another panel alone',async f=>{
  await f.open('alpha');let fail;mutate=()=>new Promise((_,reject)=>{fail=reject})
  await f.choose('One','Pin');await until(()=>fail);await f.menu('One')
- assert.deepEqual(f.items().filter(x=>x.disabled).map(x=>x.textContent),['Rename','Pin','Branch'],'one write at a time')
+ assert.deepEqual(f.items().filter(x=>x.disabled).map(x=>x.textContent),['Rename','Pin','Branch','Delete'],'one write at a time')
  await f.pick('Copy ID');await f.open('beta');await until(()=>f.row('Beta one'));await act(async()=>fail(Error('late failure')));await f.settle()
  assert.doesNotMatch(document.body.textContent,/late failure/)
 })
@@ -334,9 +383,9 @@ await scenario('a host without the composer area keeps the rail',async f=>{
 },()=>{composerSlot=false})
 
 await scenario('locales',async f=>{
- const {en,'zh-hant':zh}=f.module.messages,keys=['rename','pin','unpin','markUnread','markRead','copyId','branch']
- assert.deepEqual(keys.map(k=>en.session[k]),['Rename','Pin','Unpin','Mark as unread','Mark as read','Copy ID','Branch'])
- assert.deepEqual(keys.map(k=>zh.session[k]),['重新命名','釘選','取消釘選','標記為未讀','標記為已讀','複製 ID','分支'])
+ const {en,'zh-hant':zh}=f.module.messages,keys=['rename','pin','unpin','markUnread','markRead','copyId','branch','delete']
+ assert.deepEqual(keys.map(k=>en.session[k]),['Rename','Pin','Unpin','Mark as unread','Mark as read','Copy ID','Branch','Delete'])
+ assert.deepEqual(keys.map(k=>zh.session[k]),['重新命名','釘選','取消釘選','標記為未讀','標記為已讀','複製 ID','分支','刪除'])
  assert.deepEqual(en.session.labels,{in_progress:'Doing',needs_reply:'To reply',done:'Done'})
  assert.deepEqual(zh.session.labels,{in_progress:'進行中',needs_reply:'待回覆',done:'已完成'})
  assert.deepEqual([en.session.addLabel,zh.session.addLabel],['Session label','對話標籤'])
@@ -426,7 +475,7 @@ await scenario('names: blank, Escape, unchanged, leaving the field and IME',asyn
 
 await scenario('empty list',async f=>{
  await f.focus('alpha','one');await f.composers('one');await f.open('alpha');await f.editing();await f.settle();assert.equal(f.strip().innerHTML,'');assert.deepEqual(f.filters(),[]);await f.menu('One')
- assert.deepEqual([...document.querySelector('[role=menu]').children].map(x=>x.tagName==='HR'?'-':x.textContent),['Rename','Pin','Mark as unread','Copy ID','-','Branch']);await f.pick('Copy ID')
+ assert.deepEqual([...document.querySelector('[role=menu]').children].map(x=>x.tagName==='HR'?'-':x.textContent),['Rename','Pin','Mark as unread','Copy ID','-','Branch','-','Delete']);await f.pick('Copy ID')
  const id=await f.add();await f.type(id,'First');await f.key(id,'Enter');await until(()=>f.strip().textContent==='Session label')
 },()=>{labels=[]})
 

@@ -33,6 +33,7 @@ async function openPage({locale='zh-hant',width=900,height=700,labels={},count=2
   window.fixtureMutate=async({session_id,operation,payload})=>{
    const target=rows.find(r=>r.id===session_id)
    if(operation==='rename')target.title=payload.title
+   if(operation==='delete')rows.splice(rows.indexOf(target),1)
    if('pinned' in payload)target.pinned=payload.pinned
    return {revision:1,execution_generation:1,...(operation==='branch'?{branched_session_id:'branched'}:{})}
   }
@@ -75,10 +76,10 @@ try{
 
  // Menu content, checked state and theme glyphs.
  await ui.trigger('Release checklist').click();await ui.menu.waitFor();await settled(ui.menu)
- assert.deepEqual(await ui.menu.locator('[role^=menuitem]').allTextContents(),['進行中','待回覆','已完成','重新命名','釘選','標記為未讀','複製 ID','分支'])
+ assert.deepEqual(await ui.menu.locator('[role^=menuitem]').allTextContents(),['進行中','待回覆','已完成','重新命名','釘選','標記為未讀','複製 ID','分支','刪除'])
  assert.equal(await ui.menu.getByRole('menuitemcheckbox',{name:'待回覆',checked:true}).count(),1)
  assert.equal(await ui.menu.getByRole('menuitemcheckbox',{checked:false}).count(),2)
- for(const icon of ['check','edit','pin','mail','copy','repo-forked'])assert.notEqual(await ui.menu.locator('.codicon-'+icon).evaluate(e=>getComputedStyle(e,'::before').content),'none',icon)
+ for(const icon of ['check','edit','pin','mail','copy','repo-forked','trash'])assert.notEqual(await ui.menu.locator('.codicon-'+icon).evaluate(e=>getComputedStyle(e,'::before').content),'none',icon)
  const menuBox=await ui.menu.boundingBox();assert.ok(inside(menuBox,{x:0,y:0,width:900,height:700}))
  assert.ok(await ui.menu.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),'menu paints above the bubble')
  assert.ok(await ui.bubble.isVisible());assert.equal(await page.evaluate(()=>window.openCalls),undefined,'the trigger does not open the session')
@@ -118,6 +119,19 @@ try{
  await ui.choose('Weekly review','取消釘選');await ui.item('Weekly review').locator('[data-session-pinned]').waitFor({state:'detached'})
  assert.deepEqual((await ui.mutations()).map(x=>[x.session_id,x.operation,x.payload]),[['id2','rename',{title:'Import rules'}],['id4','sidebar',{pinned:true}],['id0','sidebar',{unread:true}],['id0','sidebar',{unread:false}],['id4','sidebar',{pinned:false}]])
 
+ // Delete: red and last, asked through the host's own dialog. Cancel, Escape and a click outside keep the bubble.
+ await ui.trigger('Archive old notes').click();await ui.menu.waitFor();const remove=ui.menu.getByRole('menuitem',{name:'刪除'})
+ assert.notEqual(await remove.evaluate(e=>getComputedStyle(e).color),await ui.menu.getByRole('menuitem',{name:'分支'}).evaluate(e=>getComputedStyle(e).color));await shot(ui,'menu-delete');await remove.click()
+ const question=page.getByRole('dialog').filter({hasText:'刪除工作階段？'});await question.waitFor();await settled(question);await shot(ui,'delete')
+ for(const [i,leave] of [()=>question.getByRole('button',{name:/取消|Cancel/}).click(),()=>page.keyboard.press('Escape'),()=>page.mouse.click(860,660)].entries()){
+  if(i)await ui.choose('Archive old notes','刪除');await question.waitFor();await page.waitForFunction(()=>document.activeElement?.closest('[role=dialog]')?.textContent.includes('刪除工作階段？'));await settled(question);await leave();await question.waitFor({state:'detached'});await page.waitForTimeout(100)
+  assert.ok(await ui.bubble.isVisible(),'bubble stays '+i);assert.ok(await ui.item('Archive old notes').isVisible())
+  assert.ok(await page.evaluate(()=>document.activeElement?.matches('[data-session-menu]')),'focus returns '+i+': '+await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,120)))
+ }
+ assert.equal((await ui.mutations()).length,5)
+ await ui.choose('Archive old notes','刪除');await question.getByRole('button',{name:'刪除'}).click();await ui.item('Archive old notes').waitFor({state:'detached'});await question.waitFor({state:'detached'});await page.waitForTimeout(700)
+ assert.ok(await ui.bubble.isVisible());assert.deepEqual((await ui.mutations()).slice(5).map(x=>[x.session_id,x.operation,x.payload]),[['id5','delete',{}]])
+
  // Filter, from the keyboard too.
  const filter=page.locator('[data-label-filter="in_progress"]')
  assert.equal(await filter.textContent(),'進行中2');await filter.click();assert.equal(await filter.getAttribute('aria-pressed'),'true')
@@ -147,7 +161,7 @@ try{
  // Short viewport: the menu scrolls inside the window and its last item stays reachable.
  const short=await openPage({labels,height:300});await short.open();await short.trigger('Release checklist').click();await short.menu.waitFor();await settled(short.menu)
  assert.ok(inside(await short.menu.boundingBox(),{x:0,y:0,width:900,height:300}),JSON.stringify(await short.menu.boundingBox()));await shot(short,'short')
- await short.menu.getByText('分支',{exact:true}).scrollIntoViewIfNeeded();assert.ok(inside(await short.menu.getByText('分支',{exact:true}).boundingBox(),await short.menu.boundingBox()))
+ await short.menu.getByText('刪除',{exact:true}).scrollIntoViewIfNeeded();assert.ok(inside(await short.menu.getByText('刪除',{exact:true}).boundingBox(),await short.menu.boundingBox()))
  await short.page.keyboard.press('Escape');await short.menu.waitFor({state:'detached'});assert.ok(await short.bubble.isVisible())
  await short.page.keyboard.press('Escape');await short.bubble.waitFor({state:'detached'})
  assert.deepEqual(errors,[])
