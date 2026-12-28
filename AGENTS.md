@@ -27,6 +27,7 @@
 依[官方 catalog admission rules](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/catalog-submission#admission-rules) 檢查，並以官方最新規則為準：
 
 - 公開可 clone 的 HTTPS repo；固定可載入的 manifest 與入口，catalog entry 使用完整 40 字元 commit SHA，版本與該 commit 一致。catalog 提交者須符合官方 owner／主要貢獻者規則或維護者收錄例外。
+- 每次發布要更新官方目錄時，先從 `NousResearch/hermes-agent` 的 `main` 取得現行 `plugin-catalog/sessioncrew.yaml`，以它為底稿修改，不沿用舊 PR 或先前草稿的文字；維護者可能在合併前改過揭露說明。
 - `requires_hermes` 使用經實測且真實的 SemVer 下限，catalog entry 與 `plugin.yaml` 一致；宣告的 capabilities、設定、環境需求與實際行為相符。檢查依賴與 Hermes 核心限制相容，審查依賴安全性；盤點程式與素材授權及來源，確保有權發布與必要歸屬。
 - 在 README 與 catalog 提交內容揭露外部網路、插件資料外讀取、shell、長駐程序及憑證等風險；遙測須 opt-in。不自我更新；提交內容應可供掃描與審閱，並符合官方二進位例外規則。
 - 針對擬 pin 的 checkout 執行官方同款 `hermes plugins validate /path/to/plugin --install-deps`，檢查失敗及安全警告；此命令可能安裝依賴，須先獲相應授權。catalog CI 綠燈後仍須維護者人工審查；UI catalog 提交附截圖。
