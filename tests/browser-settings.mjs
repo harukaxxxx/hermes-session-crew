@@ -22,7 +22,7 @@ try{
  assert.equal(await cron.getAttribute('aria-checked'),'true');assert.equal(await offline.getAttribute('aria-checked'),'false');assert.equal(await page.getByRole('button',{name:'default',exact:true}).getAttribute('aria-pressed'),'false')
  await cron.focus();await page.keyboard.press('Space');await page.waitForFunction(()=>window.fixture.storage.value.showCron===false);assert.equal(await cron.getAttribute('aria-checked'),'false')
  const bot=page.getByRole('switch',{name:'Show Bot Chat'});assert.equal(await bot.getAttribute('aria-checked'),'false','legacy storage without showBotChat loads hidden')
- assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[role=switch]')].slice(0,4).map(x=>x.getAttribute('aria-label'))),['Hide offline profiles','Show Cron sessions','Show Bot Chat','Developer mode'])
+ assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[role=switch]')].slice(0,5).map(x=>x.getAttribute('aria-label'))),['Hide offline profiles','Show Cron sessions','Show Bot Chat','Show avatars','Developer mode'])
  await bot.focus();await page.keyboard.press('Space');await page.waitForFunction(()=>window.fixture.storage.value.showBotChat===true);assert.equal(await bot.getAttribute('aria-checked'),'true');await bot.focus();await page.keyboard.press('Space');await page.waitForFunction(()=>window.fixture.storage.value.showBotChat===false);assert.equal(await bot.getAttribute('aria-checked'),'false')
  await alpha.click();await page.waitForFunction(()=>window.fixture.storage.value.hiddenProfiles.includes('alpha'));assert.equal(await alpha.getAttribute('aria-pressed'),'false')
  await offline.click();await page.waitForFunction(()=>window.fixture.storage.value.hideOffline===true)

@@ -18,7 +18,7 @@ SessionCrew 是一個 Hermes Desktop 插件，讓你在一個側邊面板查看�
 - **觀察狀態**：顯示可取得的工作、等待、離線等狀態；資料不足時顯示未知。頭像旁的活動數量只代表觀察到的部分，不是所有執行工作的完整計數。
 - **工作階段活動與徽章**：可驗證的執行中 turn 與部分背景工作顯示仿原生流動細邊；等待輸入顯示手掌，未讀完成顯示紅點。等待狀態優先顯示，但不清除未讀狀態。未知不等於閒置；backend 僅比對 ID 所屬資料庫，不讀取訊息。
 - **完成提醒**：觀察到新的已完成工作時顯示紅點，可以開啟對話或使用「全部已讀」確認。這不是完整的未讀通知：中斷期間或來源不完整的完成可能漏掉。「全部已讀」確認目前連線中可驗證來源內所選 profile 已知的未讀完成，包括清單中尚未載入的工作階段；不會將其他 profile 標記為已讀。
-- **個人化顯示**：可依狀態編輯短句，並在設定中控制可見 profile、離線 profile 與 cron 對話。Cron 工作階段預設隱藏，可在設定中顯示；既有儲存選擇會保留。介面提供英文和繁體中文；不支援翻譯 API 的 Desktop 版本會回退英文。
+- **個人化顯示**：可依狀態編輯短句，並在設定中控制可見 profile、離線 profile 與 cron 對話。關閉「顯示頭像」後，頭像會改為名字的第一個字；中日韓名稱以空格分隔姓名時，取空格後的名字。中日文字以 Kaisei Tokumin 顯示。Cron 工作階段預設隱藏，可在設定中顯示；既有儲存選擇會保留。介面提供英文和繁體中文；不支援翻譯 API 的 Desktop 版本會回退英文。
 
 ## 安裝與需求
 
@@ -45,6 +45,7 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 - 狀態觀察需逐一 profile 以 `observe_status` 插件設定開啟（預設關閉）。開啟後，agent 端插件會註冊八個 hook（`pre_llm_call`、`on_session_end`、`on_session_prompt`、`on_session_prompt_settled`、`on_human_input_request`、`on_human_input_resolved`、`subagent_start`、`subagent_stop`），只在該 profile 的 `plugin-data/sessioncrew/status-v1.sqlite3` 記錄 session ID、雜湊後的回合／提示／子代理識別碼、事件種類、結果與時間。不保存提示內容、工具參數、目標、模型輸出或 token。紀錄會自動過期（進行中的證據在數分鐘內過期，完成紀錄最多保留 24 小時）。即使沒有新寫入，讀取時也不會回傳過期的完成紀錄；下次寫入時會移除這些資料。關閉觀察後不再新增狀態事件，既有紀錄仍照原期限保留。backend 讀取已發現 profile 的紀錄，並搭配 Hermes 公開的唯讀 persistence reader 與 gateway liveness API，不直接查詢 Hermes 的資料表。
 - 已開啟觀察且紀錄可信、完整的 profile，由 backend 直接判定工作中、等待或閒置，前端採用這個結果，不再查詢該 profile。遇到沒有寫入結束時間的紀錄，backend 會用 Hermes 的 session turn lease 判斷：仍持有 lease 的工作不論執行多久都算進行中，沒有 lease 的工作在五分鐘後視為結束。無法讀取 lease 狀態時，不會據此判定閒置。其他 profile 則由前端改查原生即時工作階段與子代理清單；兩者的資料都必須齊全，而且即時清單為空時，只有在紀錄可信時才視為閒置，因為 Hermes 會從清單移除未檢視的閒置工作階段。為確認觀察設定仍然有效，backend 與 hook 會讀取各 profile 的 `config.yaml`，但只使用 `sessioncrew` 是否啟用與 `observe_status` 的值；修改其他設定不影響閒置判定。背景工作資訊不完整不會單獨阻擋閒置；實際觀察到的背景工作仍會顯示為等待。gateway 能推送時，hook 寫入後會傳送不含資料的更新提示；未送達時仍可透過輪詢更新。
 - 為判斷等待送達的背景工作，backend 可能讀取 profile 的 `processes.json` 檢查點，並查詢程序存活狀態與啟動時間；資訊不可用時視為未知。
+- 關閉「顯示頭像」且要顯示的中日文字沒有內建時，client 會向 Google Fonts（`fonts.googleapis.com` 與 `fonts.gstatic.com`）下載該字的字形。請求只包含缺少的字，不含姓名或 profile ID；下載失敗時改用系統字型。顯示頭像時不會發出字型請求。
 - 使用專案點子生成功能時，專案名稱會送至所選 profile 的模型；網路與資料處理取決於該 profile 的模型供應商設定。插件不自行讀取憑證、不執行 shell、不另開 HTTP listener、不自我更新，也沒有遙測。Hermes 本身可能按需啟動 profile plugin-host 子行程。
 
 ## 限制
@@ -67,4 +68,4 @@ Desktop 入口是 [`desktop/plugin.js`](desktop/plugin.js)，backend 是 [`dashb
 
 ## 授權
 
-SessionCrew 自有程式碼依 [MIT License](LICENSE) 授權。第三方素材與程式碼的來源和條款見 [Office 授權通知](dashboard/OFFICE-LICENSE)、[Hermes 資料夾選擇器授權通知](desktop/HERMES-REMOTE-PICKER-LICENSE)、[Hermes spinner 授權通知](desktop/HERMES-SPINNER-LICENSE)及 [Hermes 列邊框授權通知](desktop/HERMES-ARC-LICENSE)。
+SessionCrew 自有程式碼依 [MIT License](LICENSE) 授權。第三方素材與程式碼的來源和條款見 [Office 授權通知](dashboard/OFFICE-LICENSE)、[Hermes 資料夾選擇器授權通知](desktop/HERMES-REMOTE-PICKER-LICENSE)、[Hermes spinner 授權通知](desktop/HERMES-SPINNER-LICENSE)、[Hermes 列邊框授權通知](desktop/HERMES-ARC-LICENSE)及 [Kaisei Tokumin 字型授權](desktop/KAISEI-TOKUMIN-LICENSE)。
