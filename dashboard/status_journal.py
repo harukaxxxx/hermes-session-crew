@@ -100,8 +100,8 @@ def journal_dir(home, *, create=False):
 
 
 @contextmanager
-def _database(home, *, write, create=True):
-    path = journal_dir(home) / 'status-v1.sqlite3'
+def _database(home, *, write, create=True, name='status-v1.sqlite3', timeout=.05):
+    path = journal_dir(home) / name
     if write and create:
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -118,7 +118,7 @@ def _database(home, *, write, create=True):
         if suffix != '-journal':
             raise OSError('unexpected journal mode')
     mode = 'rw' if write else 'ro'
-    db = sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=.05)
+    db = sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=timeout)
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA trusted_schema=OFF')

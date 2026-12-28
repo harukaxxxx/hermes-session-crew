@@ -111,7 +111,7 @@ def completions(fleet):
 
 def test_activation_opt_in_rechecks_and_fences_profiles(fleet):
     for value in (None, False, 'true', 1, {}):
-        assert not activated(fleet, value).hooks
+        assert set(activated(fleet, value).hooks) == {'pre_llm_call'}  # Labels only.
     path = fleet.a / 'plugin-data/sessioncrew/status-v1.sqlite3'
     assert not path.exists()
     a = activated(fleet)
@@ -288,7 +288,7 @@ def test_empty_lease_coverage_requires_current_opt_in_and_a_gap_free_journal(fle
 
     config.write_text(config.read_text().replace('true', 'false'))
     assert rows(fleet)['alpha']['coverage']['turns'] == 'partial'  # No hook or reload needed to distrust it.
-    assert not activated(fleet, False).hooks
+    assert set(activated(fleet, False).hooks) == {'pre_llm_call'}
     assert not j.read_snapshot(fleet.a, now, live=True).meta['observing']
     config.write_text(config.read_text().replace('false', 'true'))
     ctx.turn('same', 'one')

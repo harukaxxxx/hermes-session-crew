@@ -2,14 +2,17 @@
 from pathlib import Path
 import hashlib
 import importlib.util
+import json
 import os
 import stat
 import re
 import sys
 import time
+import unicodedata
 import uuid
 from collections import defaultdict
 from itertools import islice
+from typing import Annotated
 try:
     import fcntl
 except ImportError:
@@ -17,13 +20,17 @@ except ImportError:
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator, model_validator
 from hermes_constants import get_default_hermes_root, get_hermes_home, named_profile_is_live
 
 _spec = importlib.util.spec_from_file_location('sessioncrew_status', Path(__file__).with_name('status.py'))
 assert _spec is not None and _spec.loader is not None
 _status = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_status)
+_spec = importlib.util.spec_from_file_location('sessioncrew_session_marks', Path(__file__).with_name('session_marks.py'))
+assert _spec is not None and _spec.loader is not None
+_marks = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_marks)
 
 router = APIRouter()
 _PROFILE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
@@ -64,6 +71,73 @@ class IdeaRequest(BaseModel):
 class RowOwnerRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     ids: list[StrictStr] = Field(max_length=200)
+
+
+LabelId = Annotated[StrictStr, Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')]
+
+
+class _MarksBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    @model_validator(mode='before')
+    @classmethod
+    def _encodable(cls, body):
+        # FastAPI echoes a refused body in its 422, and a lone surrogate or NaN there turns the reply into a 500.
+        try:
+            json.dumps(body, ensure_ascii=False, allow_nan=False, default=str).encode()
+        except ValueError:
+            raise HTTPException(status_code=422, detail='invalid body') from None
+        return body
+
+
+class SessionMarkRequest(_MarksBody):
+    session_id: StrictStr = Field(min_length=1, max_length=256)
+    label: LabelId | None = None
+    unread: StrictBool = False
+
+    @model_validator(mode='after')
+    def _complete(self):
+        if not _status.journal.good_id(self.session_id):
+            raise ValueError('invalid session_id')
+        if not self.changes():
+            raise ValueError('label or unread is required')
+        return self
+
+    def changes(self):
+        """Only the fields the client sent: an absent label keeps its value, a null one clears it."""
+        return self.model_dump(include={'label', 'unread'}, exclude_unset=True)
+
+
+class LabelFields(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: StrictStr | None = Field(default=None, min_length=1, max_length=16)
+    color: _marks.Color = 'gray'
+    auto: StrictBool = False
+
+    @field_validator('name')
+    @classmethod
+    def _clean(cls, name):
+        if name is not None and (name != name.strip() or any(unicodedata.category(c) in ('Cc', 'Cs') for c in name)):
+            raise ValueError('invalid name')
+        return name
+
+
+class SessionLabelRequest(_MarksBody):
+    id: LabelId
+    label: LabelFields | None
+
+    @model_validator(mode='after')
+    def _complete(self):
+        changes = self.changes()
+        if changes == {}:
+            raise ValueError('name, color or auto is required')
+        if changes and changes.get('name', '') is None and self.id not in _marks.BUILT_IN:
+            raise ValueError('name is required')
+        return self
+
+    def changes(self):
+        """Only the fields the client sent, or ``None`` to remove the label."""
+        return self.label and self.label.model_dump(exclude_unset=True)
 
 
 def folder_root():
@@ -401,25 +475,35 @@ def _row_owner_homes(root: Path):
         yield entry.name, entry
 
 
+def _find_rows(root: Path, ids: list[str]):
+    """Every ``(profile, home, source)`` holding each id; raises unless every profile was searched."""
+    homes = list(islice(_row_owner_homes(root), MAX_PROFILES + 1))
+    if len(homes) > MAX_PROFILES:
+        raise OSError('profile inventory exceeds limit')
+    found = defaultdict(list)
+    for name, home in homes:
+        with _status.reader(home) as (store, _):
+            for sid in set(ids):
+                row = _stored_row(store, sid)
+                if row is not None:
+                    found[sid].append((name, home, row.source))
+    return found
+
+
+def _stored_row(store, sid):
+    row = store.sessions.list_row(sid)
+    if row is not None and row.session_id != sid:
+        raise ValueError('session row mismatch')
+    return row
+
+
 def _row_owner_details(root: Path, ids: list[str]):
     if not all(map(_status.journal.good_id, ids)) or not ids:
         return {}, {}
     try:
-        homes = list(islice(_row_owner_homes(root), MAX_PROFILES + 1))
-        if len(homes) > MAX_PROFILES:
-            return {}, {}
-        found = defaultdict(list)
-        for name, home in homes:
-            with _status.reader(home) as (store, _):
-                for sid in set(ids):
-                    row = store.sessions.list_row(sid)
-                    if row is not None:
-                        if row.session_id != sid:
-                            return {}, {}
-                        found[sid].append((name, row.source))
-        unique = {sid: values[0] for sid, values in found.items() if len(values) == 1}
-        return ({sid: value[0] for sid, value in unique.items()},
-                {sid: value[1] for sid, value in unique.items() if _status.journal.good_id(value[1])})
+        unique = {sid: values[0] for sid, values in _find_rows(root, ids).items() if len(values) == 1}
+        return ({sid: name for sid, (name, _, _) in unique.items()},
+                {sid: source for sid, (_, _, source) in unique.items() if _status.journal.good_id(source)})
     except Exception:
         return {}, {}
 
@@ -436,6 +520,91 @@ def row_owners_endpoint(request: RowOwnerRequest):
         return {'owners': owners, 'sources': sources}
     except OSError as exc:
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
+
+
+def _mark_row(name, sid, mark, chain=(), source=None):
+    return {'profile': name, 'session_id': sid, 'ids': list(chain) or [sid],
+            'source': source if chain and _status.journal.good_id(source) else None,
+            'label': mark['label'], 'unread': mark['unread'], 'updated_at_ms': mark['updated_at_ms']}
+
+
+def _mark_rows(name, home, marks):
+    """Marks of one profile, without deleted sessions; all of them, unresolved, when its store is unreadable."""
+    try:
+        rows = []
+        with _status.reader(home) as (store, _):
+            for mark in marks:
+                sid = mark['session_id']
+                stored = _stored_row(store, sid)
+                if stored is not None:
+                    rows.append(_mark_row(name, sid, mark, _status.read_chain(store, sid), stored.source))
+        return rows
+    except Exception:
+        return [_mark_row(name, mark['session_id'], mark) for mark in marks]
+
+
+@router.get('/session-marks')
+def session_marks():
+    try:
+        source_id, homes = _authorized_inventory()
+        labels, stored = _marks.read(homes[0][1])
+        marks = defaultdict(list)
+        for mark in stored:
+            marks[mark['profile']].append(mark)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='session marks unavailable') from exc
+    return {'version': 1, 'source_id': source_id, 'server_epoch': SERVER_EPOCH, 'labels': labels,
+            'marks': [row for name, home in homes if name in marks for row in _mark_rows(name, home, marks[name])]}
+
+
+@router.post('/session-marks')
+def set_session_mark(request: SessionMarkRequest):
+    sid = request.session_id
+    try:
+        source_id, homes = _authorized_inventory()
+        owners = _find_rows(homes[0][1], [sid])[sid]
+        if not owners:
+            raise HTTPException(status_code=404, detail='session not found')
+        if len(owners) > 1:
+            raise HTTPException(status_code=409, detail='session id exists in several profiles')
+        name, home, source = owners[0]
+        with _marks.edit(homes[0][1]) as db:
+            with _status.reader(home) as (store, _):
+                chain = _status.read_chain(store, sid)
+                if not chain:
+                    raise ValueError('session lineage unavailable')
+                deleted = [old for old in _marks.marked(db, name) if _stored_row(store, old) is None]
+            _marks.forget(db, name, deleted)
+            mark = _marks.apply(db, name, chain[0], request.changes(), time.time_ns() // 1_000_000)
+            labels = _marks.labels(db)
+    except HTTPException:
+        raise
+    except _marks.Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='session marks unavailable') from exc
+    return {'version': 1, 'source_id': source_id, 'server_epoch': SERVER_EPOCH, 'labels': labels,
+            'mark': mark and _mark_row(name, chain[0], mark, chain, source)}
+
+
+@router.post('/session-labels')
+def set_session_label(request: SessionLabelRequest):
+    try:
+        source_id, homes = _authorized_inventory()
+        with _marks.edit(homes[0][1]) as db:
+            _marks.change_label(db, request.id, request.changes(), time.time_ns() // 1_000_000)
+            labels = _marks.labels(db)
+    except HTTPException:
+        raise
+    except _marks.Incomplete as exc:
+        raise HTTPException(status_code=422, detail='a new label needs a name and a color') from exc
+    except _marks.Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='session labels unavailable') from exc
+    return {'version': 1, 'source_id': source_id, 'server_epoch': SERVER_EPOCH, 'labels': labels}
 
 
 def _status_rows(source_id, homes):

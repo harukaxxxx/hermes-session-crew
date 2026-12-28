@@ -45,6 +45,14 @@ class Session(NamedTuple):
         return self.chain[0]
 
 
+def read_chain(store, sid):
+    """Compression lineage, root first, or ``()`` when Hermes returned an unusable one."""
+    chain = tuple(islice(store.lineage.lineage(sid), _MAX_LINEAGE + 1))
+    sound = (sid in chain and len(chain) <= _MAX_LINEAGE and all(map(journal.good_id, chain))
+             and len(set(chain)) == len(chain))
+    return chain if sound else ()
+
+
 class Lookup:
     def __init__(self, store):
         self.store = store
@@ -72,10 +80,7 @@ class Lookup:
         if sid not in self.chains and self.row(sid) is not None and self.left:
             self.left -= 1
             try:
-                chain = tuple(islice(self.store.lineage.lineage(sid), _MAX_LINEAGE + 1))
-                sound = (sid in chain and len(chain) <= _MAX_LINEAGE and all(map(journal.good_id, chain))
-                         and len(set(chain)) == len(chain))
-                self.chains[sid] = chain if sound else ()
+                self.chains[sid] = read_chain(self.store, sid)
             except Exception:
                 self.read_failed = True
                 self.chains[sid] = ()

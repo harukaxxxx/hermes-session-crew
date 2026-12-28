@@ -12,7 +12,7 @@ export const activeRow=(id,status,source='cli')=>({id,session_key:id,source,stat
 export const act=React.act
 export async function until(fn){const start=performance.now();while(performance.now()-start<3000){await act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('Timed out: '+document.body.textContent)}
 
-export async function railFixture({names=['alpha','beta'],status,completion,request,events=false}){
+export async function railFixture({names=['alpha','beta'],status,completion,request,events=false,marks,sdkExtras,exports=''}){
  const listeners=new Map()
  const onEvent=(type,fn)=>{
   if(!listeners.has(type))listeners.set(type,new Set())
@@ -23,6 +23,8 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
  globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  // JSDOM has no layout; supply the rail slot's width so AvatarLayers can render shadows.
  Object.defineProperty(dom.window.HTMLElement.prototype,'clientWidth',{get:()=>80})
+ // React loads before this DOM exists, so it takes its legacy input path when a field is focused.
+ dom.window.HTMLElement.prototype.attachEvent=dom.window.HTMLElement.prototype.detachEvent=()=>{}
  const state={connectionId:atom('conn'),gatewayProfile:atom('default'),gateway:atom('open'),profile:atom('default'),focusedSessionOwner:atom(null),focusedStoredSessionId:atom(null)}
  const epoch=atom(1),routes=names.map(profile=>({connectionId:'conn',profile,targetProfile:profile,mode:'local'})),calls=[],restCalls=[]
  const host={state,profiles:{list:async()=>({profiles:names.map(name=>({name}))})},profileRoutes:async connection=>structuredClone(connection?routes.filter(r=>r.connectionId===connection):routes),request:async()=>({found:false}),requestProfile:async(route,method,params)=>{
@@ -33,12 +35,12 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
   return {sessions:[]}
  },openSession:async()=>{},...(events?{onEvent}:{})}
  const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}}),useValue=a=>React.useSyncExternalStore(a.subscribe,a.get,a.get)
- const sdk={host,useValue,useQuery,useQueryClient,gatewayActivationEpoch:epoch.get,useGatewayActivationEpoch:()=>useValue(epoch),...createPopoverFixture(React)}
- const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
+ const sdk={host,useValue,useQuery,useQueryClient,gatewayActivationEpoch:epoch.get,useGatewayActivationEpoch:()=>useValue(epoch),...createPopoverFixture(React),...sdkExtras?.(React,client,host)}
+ const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')+exports)
  await mod.link(async spec=>{const o=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(o),function(){for(const [k,v] of Object.entries(o))this.setExport(k,v)})});await mod.evaluate()
  const saved={'display-settings-v1':{developerMode:true,hideOffline:false,showCron:false,hiddenProfiles:[]}},storageCalls=[]
  const storage={get:async k=>{storageCalls.push(['get',k]);return structuredClone(saved[k])},set:async(k,v)=>{storageCalls.push(['set',k]);saved[k]=structuredClone(v)}}
- let contribution,settingsPage
+ let contribution,settingsPage,composer
  mod.namespace.default.register({storage,...(events==='context'?{onEvent}:{}),rest:async(path,opts)=>{
   restCalls.push(path)
   if(path==='/status'||path==='/completion-snapshot'){
@@ -46,13 +48,14 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
    return structuredClone(await (path==='/status'?status():completion()))
   }
   if(path==='/row-owners')return {owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,'cli']))}
+  if(['/session-marks','/session-labels'].includes(path)&&marks)return structuredClone(await marks(opts,path))
   throw Error('Unexpected REST call: '+path)
- },register:x=>contribution=x,registerSettingsPage:x=>settingsPage=x})
+ },register:x=>x.area==='composer.top'?composer=x:contribution=x,registerSettingsPage:x=>settingsPage=x})
  const root=createRoot(document.getElementById('root'))
- return {state,epoch,routes,calls,restCalls,saved,storage,storageCalls,client,
+ return {host,composer,module:mod.namespace,state,epoch,routes,calls,restCalls,saved,storage,storageCalls,client,
   listeners:type=>listeners.get(type)?.size??0,
   emit:(type,fields={})=>{for(const fn of [...listeners.get(type)??[]])fn({type,...fields})},
-  mount:()=>act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render(),settingsPage.render()))),
+  mount:(...extra)=>act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render(),settingsPage.render(),...extra))),
   close:async()=>{await act(async()=>root.unmount());client.clear();dom.window.close()},
   refresh:key=>act(async()=>client.refetchQueries({queryKey:['sessioncrew',key],type:'active'})),
   avatar:name=>[...document.querySelectorAll('.profile-rail-hit')].find(button=>button.getAttribute('aria-label')?.toLowerCase().startsWith(name+' ·')),

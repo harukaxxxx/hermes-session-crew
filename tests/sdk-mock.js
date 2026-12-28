@@ -1,7 +1,7 @@
 export { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx'
 export { Codicon } from '@/components/ui/codicon.tsx'
 export { ColorSwatches } from '@/components/ui/color-swatches.tsx'
-export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
+export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
 export { PROFILE_SWATCHES } from '@/lib/profile-color.ts'
 export { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog.tsx'
 export { Button } from '@/components/ui/button.tsx'
@@ -42,6 +42,11 @@ host.requestProfile=async(route,method,params,...rest)=>{
   const times=window.fixtureSessionTimes?.[route.profile]
   return {...value,scope:value.scope??params.scope,sessions:times?rows.map(row=>({...row,last_active_at:times[row.id]??row.last_active_at})):rows}
  }
+ if(method==='session.mutate'){
+  window.mutateCalls=(window.mutateCalls||[]).concat([{route,params}])
+  if(!window.fixtureMutate)throw Error('fixture mutation unavailable')
+  return window.fixtureMutate(params,route)
+ }
  if(method.startsWith('projects.')&&window.fixtureProjectRequest)return window.fixtureProjectRequest(route,method,params)
  if(method==='session.active_list'||method==='subagent.roster'){
   window.fixtureActivityCalls=(window.fixtureActivityCalls||[]).concat([{route,method,params}])
@@ -56,4 +61,9 @@ export async function writeClipboardText(text){
  if(window.fixtureClipboard)return window.fixtureClipboard(text)
  return navigator.clipboard.writeText(text)
 }
+// The host scopes useComposerSession per composer; this fixture shows one.
+const composerSession=atom({sessionId:'run-id0',storedSessionId:'id0'});window.fixtureSetComposer=id=>composerSession.set({sessionId:id&&'run-'+id,storedSessionId:id})
+export const COMPOSER_AREAS={top:'composer.top'}
+export const useComposerSession=()=>useValue(composerSession)
+export const randomUuid = () => crypto.randomUUID()
 export const useValue = x => useSyncExternalStore(x.subscribe,x.get,x.get)

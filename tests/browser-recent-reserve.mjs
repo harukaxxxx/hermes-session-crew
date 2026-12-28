@@ -33,8 +33,10 @@ try{
   assert.equal(hoverTitle,'Mark all as read','disabled icon retains its hover target')
  }
  const alignment=async()=>{
-  const [icon,arrow]=await Promise.all([all.locator('svg').boundingBox(),rows.first().locator(':scope > span:last-child').boundingBox()])
-  assert.ok(Math.abs(icon.x+icon.width/2-arrow.x-arrow.width/2)<1,'icon aligns with the row chevron whether or not the cue is visible')
+  // This SDK fixture has no menu components, so check the reserved column itself.
+  const [icon,row]=await Promise.all([all.locator('svg').boundingBox(),rows.first().boundingBox()])
+  assert.ok(Math.abs(icon.x+icon.width/2-(row.x+row.width-21))<1,'icon keeps the row menu column whether or not the cue is visible')
+  assert.equal(await page.locator('[data-session-menu]').count(),0,'rows render without a menu when the SDK lacks its components')
  }
  await list.waitFor();const route=await geometry();assert.equal(route.list,260);await checkDisabledHeader()
  await page.evaluate(()=>window.renderRecent('route-error'));await page.getByText('route error').waitFor();assert.deepEqual(await geometry(),route)

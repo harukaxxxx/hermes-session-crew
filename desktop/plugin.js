@@ -111,6 +111,23 @@ const messages = {
 
       profilesUnknown: "Profiles unavailable · state unknown",
       noProfiles: "No profiles available",
+      labels: "Session labels",
+      labelsHelp: "Every device connected to this Hermes shares these labels. Removing a label also takes it off its conversations.",
+      labelsLoading: "Loading labels…",
+      labelsOutdated: "To use this setting, switch SessionCrew off and on again on the plugins page.",
+      labelsUnreachable: "Labels are unavailable because the SessionCrew backend cannot be reached.",
+      newLabel: "New label", addLabel: "Add label", removeLabel: "Remove",
+      labelLimit: count => `You can have up to ${count} labels.`,
+      labelName: name => `Name of “${name}”`,
+      labelColor: (name, color) => `Color of “${name}”: ${color}`,
+      chooseLabelColor: name => `Choose a color for “${name}”`,
+      removeLabelNamed: name => `Remove “${name}”`,
+      removeLabelConfirm: (name, count) => `“${name}” is on ${count} ${count === 1 ? "conversation" : "conversations"}. Removing it takes the label off.`,
+      labelFailure: error => `Could not save the label change: ${error}`,
+      autoLabel: "Label new conversations automatically",
+      autoLabelHelp: "When you start a new conversation in Hermes and send the first message, the chosen label is added automatically. Conversations from schedules, subagents and messaging platforms are not affected.",
+      autoLabelChoice: "Label for new conversations",
+      colors: { red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", cyan: "Cyan", blue: "Blue", purple: "Purple", pink: "Pink", gray: "Gray" },
     },
     status: {
       waitingQuote: "I'm waiting for your reply., I still need a few more details from you., I'll pause here until you confirm., I'll pick this up after you reply., Let me know what to do next.",
@@ -229,6 +246,22 @@ const messages = {
       refreshFailure: error => `Could not refresh sessions. Showing the previous list: ${error}`,
       createdOpenFailure: (id, error) => `Created ${id}, but opening failed; retry only opens it: ${error}`,
       newInProject: project => `New conversation in ${project}`,
+      labels: { in_progress: "Doing", needs_reply: "To reply", done: "Done" },
+      addLabel: "Session label",
+      currentLabel: label => `Label: ${label}`,
+      showLabel: (label, count) => `Show only ${label} (${count})`,
+      menu: title => `Session actions for ${title}`,
+      rename: "Rename", pin: "Pin", unpin: "Unpin", markUnread: "Mark as unread", markRead: "Mark as read", copyId: "Copy ID", branch: "Branch",
+      pinned: "Pinned", unread: "Unread",
+      renameTitle: "Rename session", name: "Session name",
+      actionTarget: (title, owner) => `Session “${title}” · profile ${owner}`,
+      labelFailure: error => `Could not save the label: ${error}`,
+      unreadFailure: error => `Could not save the read state: ${error}`,
+      renameFailure: error => `Could not rename the session: ${error}`,
+      pinFailure: error => `Could not change the pin: ${error}`,
+      branchFailure: error => `Could not branch the session: ${error}`,
+      branchUnknown: error => `The branch may have been created, but no reply arrived. The list was refreshed; check it before branching again. ${error}`,
+      copyFailure: error => `Could not copy the session ID: ${error}`,
     },
   },
   "zh-hant": {
@@ -335,6 +368,23 @@ const messages = {
 
       profilesUnknown: "設定檔無法載入・狀態未知",
       noProfiles: "沒有設定檔",
+      labels: "對話標籤",
+      labelsHelp: "所有連線到這個 Hermes 的裝置共用這些標籤。移除標籤時，使用它的對話也會一併取消標籤。",
+      labelsLoading: "載入標籤…",
+      labelsOutdated: "請到外掛頁面將 SessionCrew 關閉再開啟，才能使用這項設定。",
+      labelsUnreachable: "目前無法連上 SessionCrew 後端，暫時不能使用標籤。",
+      newLabel: "新標籤", addLabel: "新增標籤", removeLabel: "移除",
+      labelLimit: count => `最多只能有 ${count} 個標籤。`,
+      labelName: name => `「${name}」的名稱`,
+      labelColor: (name, color) => `「${name}」的顏色：${color}`,
+      chooseLabelColor: name => `選擇「${name}」的顏色`,
+      removeLabelNamed: name => `移除「${name}」`,
+      removeLabelConfirm: (name, count) => `有 ${count} 個對話使用「${name}」，移除後會一併取消這些對話的標籤。`,
+      labelFailure: error => `標籤變更無法儲存：${error}`,
+      autoLabel: "新對話自動加上標籤",
+      autoLabelHelp: "在 Hermes 開始新對話並送出第一則訊息時，自動加上選定的標籤。排程、子代理和通訊平台的對話不受影響。",
+      autoLabelChoice: "新對話要加上的標籤",
+      colors: { red: "紅色", orange: "橘色", yellow: "黃色", green: "綠色", cyan: "青色", blue: "藍色", purple: "紫色", pink: "粉紅色", gray: "灰色" },
     },
     status: {
       waitingQuote: "我在等你回覆。, 還需要你補充一下。, 我先停在這裡，等你確認。, 你回我之後，我再接著做。, 下一步等你說。",
@@ -453,6 +503,22 @@ const messages = {
       refreshFailure: error => `工作階段無法更新，目前顯示上次的清單：${error}`,
       createdOpenFailure: (id, error) => `已建立 ${id}，開啟失敗；重試只會開啟：${error}`,
       newInProject: project => `在 ${project} 新增對話`,
+      labels: { in_progress: "進行中", needs_reply: "待回覆", done: "已完成" },
+      addLabel: "對話標籤",
+      currentLabel: label => `標籤：${label}`,
+      showLabel: (label, count) => `只顯示「${label}」（${count}）`,
+      menu: title => `「${title}」的工作階段操作`,
+      rename: "重新命名", pin: "釘選", unpin: "取消釘選", markUnread: "標記為未讀", markRead: "標記為已讀", copyId: "複製 ID", branch: "分支",
+      pinned: "已釘選", unread: "未讀",
+      renameTitle: "重新命名工作階段", name: "工作階段名稱",
+      actionTarget: (title, owner) => `工作階段「${title}」・設定檔 ${owner}`,
+      labelFailure: error => `標籤無法儲存：${error}`,
+      unreadFailure: error => `已讀狀態無法儲存：${error}`,
+      renameFailure: error => `工作階段無法重新命名：${error}`,
+      pinFailure: error => `釘選無法變更：${error}`,
+      branchFailure: error => `工作階段無法分支：${error}`,
+      branchUnknown: error => `分支可能已經建立，但沒有收到回覆。清單已重新整理，請先查看再決定是否重試。${error}`,
+      copyFailure: error => `無法複製工作階段 ID：${error}`,
     },
   },
 }
@@ -495,7 +561,8 @@ async function recentData(owner,spawnPriority='background',botChat=false){
  const connection=host.state.connectionId.get(),profile=host.state.gatewayProfile.get(),activation=sdk.gatewayActivationEpoch?.();let changed=false
  const dispose=[host.state.connectionId,host.state.gatewayProfile].map(atom=>typeof atom.subscribe==='function'?atom.subscribe(()=>{if(host.state.connectionId.get()!==connection||host.state.gatewayProfile.get()!==profile)changed=true}):null)
  const sameScope=()=>!changed&&host.state.connectionId.get()===connection&&host.state.gatewayProfile.get()===profile&&sdk.gatewayActivationEpoch?.()===activation
- try{const data=await recentDataScoped(owner,spawnPriority,sameScope,botChat);recentLast.set(recentLastKey(owner,botChat),{data,updatedAt:Date.now()});return data}finally{for(const off of dispose)if(typeof off==='function')off()}
+ const ownerKey=JSON.stringify(ownerRouteKey(owner)),revision=recentRevisions.get(ownerKey)
+ try{const data=await recentDataScoped(owner,spawnPriority,sameScope,botChat);if(recentRevisions.get(ownerKey)===revision)recentLast.set(recentLastKey(owner,botChat),{data,updatedAt:Date.now()});return data}finally{for(const off of dispose)if(typeof off==='function')off()}
 }
 const BOT_CHAT_TITLE='Bot Chat'
 const recentTime=row=>[row.last_active_at,row.last_active,row.updated_at,row.started_at].find(t=>Number.isFinite(t)&&t>0)??null
@@ -520,13 +587,13 @@ async function recentDataScoped(owner,spawnPriority,sameScope,botChat){
  if(stored?.scope!=='stored'||!Array.isArray(stored.sessions))throw new LocalizedError('errors.sessionFormat')
  if(live?.error||live?.scope!=='live'||!Array.isArray(live.sessions))throw new LocalizedError('errors.liveSessionFormat')
  const seen=new Map(),unique=[]
- for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
+ for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.pinned??=x.pinned;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
  if(!titled?.error&&Array.isArray(titled?.sessions)){
   for(const x of titled.sessions){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
  }
  if(!sameScope())throw new LocalizedError('errors.connectionChanged')
  // Untimed rows retain their relative native order; unread is independent.
- const rows=unique.sort((a,b)=>(b.time??0)-(a.time??0)).slice(0,200).map(x=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),last_activity_at:x.time}))
+ const rows=unique.sort((a,b)=>(b.time??0)-(a.time??0)).slice(0,200).map(x=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),...(x.pinned===true?{pinned:true}:{}),last_activity_at:x.time}))
  return {rows}
 }
 async function projectData(owner,spawnPriority='background',beforeDispatch){
@@ -548,6 +615,34 @@ const launchDestination=({connectionId,route})=>JSON.stringify([connectionId,rou
 async function openOwned(owner,id){
  assertOwnerConnection(owner)
  return host.openSession(id,{route:owner.route,intent:'in-place'})
+}
+const sessionFences=new Map(),sessionQueues=new Map()
+const sessionWriteKey=(owner,id)=>JSON.stringify([owner.connectionId,owner.route.targetProfile,id])
+// A closed session's revision cannot be read. A fence refusal names the current one and wrote nothing,
+// so that refusal alone allows one resend. The explicit profile keeps the write off the launch profile,
+// which a shared socket would otherwise use for a session it has not attached.
+async function sendSessionMutation(owner,id,operation,payload){
+ const key=sessionWriteKey(owner,id)
+ const send=async()=>{
+  const {revision,generation}=sessionFences.get(key)||{revision:0,generation:0}
+  const result=await requestOwner(owner,'session.mutate',{session_id:id,request_id:sdk.randomUuid(),expected_revision:revision,...(operation==='branch'?{expected_generation:generation}:{}),operation,payload,profile:owner.route.targetProfile},'foreground')
+  if(result?.error)throw result.error
+  if(sequence(result?.revision))sessionFences.set(key,{revision:result.revision,generation:sequence(result.execution_generation)?result.execution_generation:generation})
+  return result
+ }
+ try{return await send()}
+ catch(error){
+  const {reason,revision,execution_generation:generation}=error?.data||{}
+  if(!['revision_conflict','stale_generation'].includes(reason)||!sequence(revision)||!sequence(generation))throw error
+  sessionFences.set(key,{revision,generation})
+  return send()
+ }
+}
+function mutateSession(owner,id,operation,payload){
+ const key=sessionWriteKey(owner,id),job=(sessionQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>sendSessionMutation(owner,id,operation,payload))
+ sessionQueues.set(key,job)
+ job.catch(()=>{}).finally(()=>{if(sessionQueues.get(key)===job)sessionQueues.delete(key)})
+ return job
 }
 // A plugin-owned overlay remains visible even when macOS hides native scrollbars.
 const scrollCueWidth=6,scrollCueRight=1
@@ -585,7 +680,7 @@ function ScrollWithCue({kind,style,children,revision,onBottomChange}){
 }
 function RecentScroll(props){return jsx(ScrollWithCue,{...props,kind:'recent'})}
 // Adapted from Hermes Desktop styles.css, commit 2bd378e; see HERMES-ARC-LICENSE.
-const rowArcCss=`[data-session-waiting]{width:14px;text-align:center;transform:scale(.75);transform-origin:top left}@keyframes sessioncrew-arc{to{transform:translate(-50%,-50%)}}[data-session-arc]{position:absolute;inset:0;overflow:hidden;border-radius:7px;padding:.078125rem;pointer-events:none;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}[data-session-arc]::before{content:'';position:absolute;top:0;left:0;width:240%;height:240%;background:repeating-linear-gradient(160deg,transparent 0%,transparent 18.75%,var(--dt-foreground,var(--ui-text-primary)) 25%,color-mix(in srgb,var(--dt-foreground,var(--ui-text-primary)) 45%,transparent) 31.25%,transparent 43.75%,transparent 50%);will-change:transform;animation:sessioncrew-arc 2.23s linear infinite}@media(prefers-reduced-motion:reduce){[data-session-arc]::before{animation:none}}`
+const rowArcCss=`[data-label-filters]::-webkit-scrollbar{display:none}[data-session-waiting]{width:14px;text-align:center;transform:scale(.75);transform-origin:top left}@keyframes sessioncrew-arc{to{transform:translate(-50%,-50%)}}[data-session-arc]{position:absolute;inset:0;overflow:hidden;border-radius:7px;padding:.078125rem;pointer-events:none;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}[data-session-arc]::before{content:'';position:absolute;top:0;left:0;width:240%;height:240%;background:repeating-linear-gradient(160deg,transparent 0%,transparent 18.75%,var(--dt-foreground,var(--ui-text-primary)) 25%,color-mix(in srgb,var(--dt-foreground,var(--ui-text-primary)) 45%,transparent) 31.25%,transparent 43.75%,transparent 50%);will-change:transform;animation:sessioncrew-arc 2.23s linear infinite}@media(prefers-reduced-motion:reduce){[data-session-arc]::before{animation:none}}`
 // One generation per host scope, shared by all observers and retained across
 // unmounts so an A→B→A transition cannot revive an in-flight A response.
 const activityScope={generation:0,listeners:new Set(),initialized:false}
@@ -804,7 +899,7 @@ function ProfileAvatar({owner,ownerName,rest,attentionKey,idleAllowed,onActivity
  const idle=allowed&&!waiting?props.idleMinutes:null
  const attentionSince=allowed&&!activity?.unmatchedBackground?(waiting?waitingSince:!conflict&&idle===null?unreadSince:null):null
  const hint=attentionSince?(waiting?'inputWaitElapsed':'unreadCompletionElapsed'):idle!==null?elapsedHint:null
- return jsx(AvatarLayers,{...props,waiting,idleMinutes:idle,attentionMinutes:attentionSince?elapsedMinutes(clock,attentionSince):null,triggerProps:{...props.triggerProps,'aria-label':[props.triggerProps['aria-label'],label].filter(Boolean).join(' · '),title:[props.triggerProps.title,hint?tr('status.'+hint):'',label|| (props.unread?tr('completion.unread'):'')].filter(Boolean).join(' ')||undefined}})
+ return jsx(AvatarLayers,{...props,waiting,idleMinutes:idle,attentionMinutes:attentionSince?elapsedMinutes(clock,attentionSince):null,triggerProps:{...props.triggerProps,'aria-label':[props.triggerProps['aria-label'],label].filter(Boolean).join(' · '),title:[props.triggerProps.title,hint?tr('status.'+hint):'',label|| (props.unread?tr(props.markedUnread?'session.unread':'completion.unread'):'')].filter(Boolean).join(' ')||undefined}})
 }
 // Explicit known messaging adapter sources; unknown/plugin sources stay visible.
 const messagingPlatforms=[['Telegram',['telegram']],['Discord',['discord']],['WhatsApp',['whatsapp','whatsapp_cloud']],['Slack',['slack']],['Signal',['signal']],['Mattermost',['mattermost']],['Matrix',['matrix']],['Email',['email']],['SMS',['sms']],['DingTalk',['dingtalk']],['Feishu',['feishu']],['WeCom',['wecom','wecom_callback']],['Weixin',['weixin']],['BlueBubbles',['bluebubbles']],['QQ',['qqbot']],['Yuanbao',['yuanbao']],['LINE',['line']],['Google Chat',['google_chat']],['Teams',['teams']],['IRC',['irc']],['SimpleX',['simplex']]]
@@ -826,6 +921,18 @@ const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?sett
 // owner's last verified list outside the query cache so a bubble reopens with rows while it refreshes.
 const recentLast=new Map(),recentWarmAge=300000,recentWarmLimit=3
 const recentLastKey=(owner,botChat)=>JSON.stringify([...ownerRouteKey(owner),botChat])
+// A confirmed row change outdates every list request that started before it.
+const recentRevisions=new Map()
+const recentOwnerFilter=owner=>{const route=JSON.stringify(ownerRouteKey(owner));return {predicate:({queryKey:k})=>k[0]==='sessioncrew'&&k[1]==='recent'&&JSON.stringify(k.slice(6,-1))===route}}
+async function patchRecent(owner,id,patch){
+ const key=JSON.stringify(ownerRouteKey(owner)),filter=recentOwnerFilter(owner),client=sdk.queryClient
+ const change=data=>data&&{...data,rows:data.rows.map(row=>row.id===id?{...row,...patch}:row)}
+ recentRevisions.set(key,(recentRevisions.get(key)||0)+1)
+ for(const botChat of [false,true]){const last=recentLastKey(owner,botChat),kept=recentLast.get(last);if(kept)recentLast.set(last,{...kept,data:change(kept.data)})}
+ await client?.cancelQueries?.(filter)
+ client?.setQueriesData?.(filter,change)
+ void client?.invalidateQueries?.(filter)
+}
 const recentWarm=(owner,botChat)=>Date.now()-(recentLast.get(recentLastKey(owner,botChat))?.updatedAt??0)<recentWarmAge
 // Kept rows start out expired: they are shown, but opening the latest one waits for this activation's list.
 const recentQuery=(scope,owner,botChat)=>({queryKey:recentQueryKey(scope,owner,botChat),initialData:()=>recentLast.get(recentLastKey(owner,botChat))?.data,initialDataUpdatedAt:0,retry:false,staleTime:recentStaleTime})
@@ -848,8 +955,8 @@ const avatarContextCss=`
 [data-avatar-context] > button > i {flex:none;pointer-events:none}
 [data-avatar-context] > [role="alert"] {display:block}
 `
-function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol=1,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu}){
- const tr=useTranslator()
+function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol=1,settings={showCron:false,showBotChat:false,hiddenMessagingSources:[]},menu,marks=null,panel=null}){
+ const tr=useTranslator(),[labelFilter,setLabelFilter]=useState(null)
  const {connection:activeConnection,profile:activeProfile,epoch:activation,generation}=useActivityScope()
  const baseCount=normalizeRecentSessionCount(settings.recentSessionCount)
  const [page,setPage]=useState({baseCount,extra:0}),[atBottom,setAtBottom]=useState(false),[projectGeneration,setProjectGeneration]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),rowLock=useRef(false),latestIntent=useRef(null),quickStarted=useRef(false)
@@ -874,6 +981,7 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
     await openOwned(target,id)
     if(!menu||menuIsCurrent())await completion.ack(target,id,watermark,menu?menuIsCurrent:undefined)
    }else await openOwned(target,id)
+   void marks?.clearUnread(target.route.targetProfile,id).catch(()=>{})
    if(!menu||menuIsCurrent())onOpened()
   }
   catch(e){if(!menu||menuIsCurrent())setError({message:()=>tr('session.openFailure',errorMessage(e,tr)||tr('errors.unknown'))})}
@@ -918,6 +1026,9 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
   }
   if(latest)await open(latest.id)
  }
+ const clearMarks=(target,isCurrent=()=>true)=>marks?.clearAll(target).catch(e=>{if(isCurrent())setError({message:()=>tr('session.unreadFailure',errorMessage(e,tr)||tr('errors.unknown'))})})
+ const rowUnread=id=>completion.watermark(owner,id).length>0||!!marks?.find(owner,id)?.unread
+ const rowActions=useSessionRowActions({owner,panel,rows,marks,completion,isUnread:rowUnread,open,setError})
  useEffect(()=>{
   if(!menu?.quickOpens)return
   if(q.fetchStatus==='paused'&&latestIntent.current){latestIntent.current=null;setBusy(false)}
@@ -931,12 +1042,12 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
   const issue=owner?(!loading&&(q.isError||q.isPaused||q.isPending)?listStatus:null):loading?null:routeStatus
   const canOpen=owner&&!issue&&!!rows?.length
   const latestLabel=canOpen||issue?'session.openLatest':loading?'session.loadingLatest':'session.noRecentSessions'
-  const canRead=completion.coverageReady&&completion.covers(menu.owner.name)
+  const canRead=completion.coverageReady&&completion.covers(menu.owner.name)||marks?.canClear(menu.owner)
   // Keep the first action focusable while the fresh list is loading.
   const action=(label,icon,disabled,run)=>jsxs('button',{type:'button','aria-disabled':disabled||undefined,onClick:()=>{if(!disabled&&!rowLock.current&&!latestIntent.current&&menuIsCurrent())void run()},children:[sdk.Codicon?jsx(sdk.Codicon,{name:icon,size:'0.875rem','aria-hidden':true}):null,label]})
   const markAll=async()=>{
    rowLock.current=true;setBusy(true);setError('')
-   try{await completion.ackAll(menu.owner,menuIsCurrent)}finally{rowLock.current=false;if(menuIsCurrent())setBusy(false)}
+   try{await Promise.all([completion.ackAll(menu.owner,menuIsCurrent),clearMarks(menu.owner,menuIsCurrent)])}finally{rowLock.current=false;if(menuIsCurrent())setBusy(false)}
   }
   return jsxs(React.Fragment,{children:[action(tr(latestLabel),'history',busy||!canOpen,openLatest),action(tr('completion.markAllRead'),'check-all',busy||!canRead,markAll),issue?jsx('small',{role:'alert',children:issue}):null,error?jsx('small',{role:'alert',children:localizeError(error)}):null]})
  }
@@ -945,27 +1056,63 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
  const recentLayout={minHeight:0,display:'flex',flexDirection:'column',flex:'1 1 auto'},recentList={...s.sessions,minHeight:0,height:reserve,flex:'1 1 auto',maxHeight:reserve,overflowY:'auto'}
  const placeholder=(children,center=false)=>jsx('div',{'data-recent-list':true,style:center?{...recentList,display:'grid',placeItems:'center'}:recentList,children})
  const listReady=!!owner&&!q.isPending&&(!q.isError||!!rows?.length)
- const readDisabled=!listReady||!completion.coverageReady
+ const readDisabled=!listReady||!completion.coverageReady&&!marks?.canClear(owner)
+ // Pins and the filter only arrange this list; openLatest keeps the activity order of `rows`.
+ const labels=marks?.labels??builtInLabels,labelOf=row=>marks?.find(owner,row.id)?.label??null
+ const labelCounts=labels.map(label=>({id:label.id,color:labelColor(label.color),name:labelName(tr,label),count:(rows??[]).filter(row=>labelOf(row)===label.id).length})).filter(x=>x.count)
+ const activeFilter=labelCounts.some(x=>x.id===labelFilter)?labelFilter:null
+ if(labelFilter&&!activeFilter)setLabelFilter(null)
+ const listed=(rows??[]).filter(row=>!activeFilter||labelOf(row)===activeFilter).sort((a,b)=>!!b.pinned-!!a.pinned)
  const readLabel=tr('session.markAllRead')
  const readIcon=sdk.Codicon?jsx(sdk.Codicon,{name:'check-all',size:'0.75rem','aria-hidden':true}):jsx('svg',{'aria-hidden':true,width:'0.75rem',height:'0.75rem',viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.3,strokeLinecap:'round',strokeLinejoin:'round',children:jsx('path',{d:'m1 8 3 3 6-6m-3 6 1 1 7-7'})})
  const header=jsxs('div',{'data-recent-header':true,style:{height:'clamp(12px, 4vh, 20px)',marginTop:'clamp(0px, calc(4vh - 12px), 8px)',marginBottom:'clamp(0px, calc(2vh - 6px), 4px)',flexShrink:0,display:'flex',alignItems:'center',justifyContent:'space-between',padding:`0 ${recentRowPaddingRight}px 0 ${recentRowPadding}px`},children:[
-  jsx('h2',{style:{margin:0,fontSize:11,fontWeight:600,lineHeight:'12px',color:'var(--ui-accent)'},children:tr('session.heading')}),
+  jsx('h2',{style:{margin:0,fontSize:11,fontWeight:600,lineHeight:'12px',color:'var(--ui-accent)',flexShrink:0},children:tr('session.heading')}),
+  labelCounts.length?jsx(LabelFilters,{items:labelCounts,active:activeFilter,onPick:setLabelFilter}):null,
   jsx('span',{title:readLabel,style:{...recentChevron,display:'flex',justifyContent:'center',height:'100%'},children:jsx('button',{
-   'data-completion-read-all':true,type:'button','aria-label':readLabel,disabled:readDisabled,onClick:()=>void completion.ackAll(owner),
+   'data-completion-read-all':true,type:'button','aria-label':readLabel,disabled:readDisabled,onClick:()=>{setError('');void completion.ackAll(owner);void clearMarks(owner)},
    style:{...s.button,display:'grid',placeItems:'center',width:recentActionSize,flexShrink:0,height:'100%',padding:0,border:0,cursor:readDisabled?'default':'pointer',opacity:readDisabled ? .55 : 1,pointerEvents:readDisabled?'none':undefined},children:readIcon
   })})
  ]})
- const footer=jsx('div',{'data-recent-footer':true,style:{display:'flex',alignItems:'center',justifyContent:'center',height:18,flexShrink:0},children:listReady&&atBottom&&count<rows.length?jsx('button',{'data-recent-more':true,type:'button',onClick:()=>setPage(previous=>({...previous,extra:previous.extra+10})),style:{...s.button,border:0,padding:'0 8px',height:18,lineHeight:'18px'},'aria-label':tr('session.showMore'),children:tr('common.loadMore')}):null})
+ const footer=jsx('div',{'data-recent-footer':true,style:{display:'flex',alignItems:'center',justifyContent:'center',height:18,flexShrink:0},children:listReady&&atBottom&&count<listed.length?jsx('button',{'data-recent-more':true,type:'button',onClick:()=>setPage(previous=>({...previous,extra:previous.extra+10})),style:{...s.button,border:0,padding:'0 8px',height:18,lineHeight:'18px'},'aria-label':tr('session.showMore'),children:tr('common.loadMore')}):null})
  const ellipsis={whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0}
  const projectLabel=id=>projects.isError?tr('project.loadFailed'):projects.isPending?tr('project.loading'):(typeof projects.data?.labels?.[id]==='object'?tr(projects.data.labels[id].fallback):projects.data?.labels?.[id])||tr('project.uncategorized')
+ const unreadLabel=id=>tr(completion.watermark(owner,id).length?'completion.unread':'session.unread')
+ // The text gives way to the marker behind it, which stays whole.
+ const line=(tag,title,text,style,marker)=>marker?jsxs(tag,{title,style:{...style,display:'flex',alignItems:'center',minWidth:0},children:[jsx('span',{style:ellipsis,children:text}),marker]}):jsx(tag,{title,style:{...ellipsis,...style,display:'block'},children:text})
+ // Sixteen emoji are wider than the text column. With the line's flex-end they reach into the row's left
+ // padding instead of under the menu button; the auto margin keeps every other label beside its project.
+ const rowLabel=id=>{const label=id&&labels.find(l=>l.id===id);return label?jsxs('span',{'data-session-label':id,style:{...labelText,flex:'none',margin:'0 auto 0 8px',color:'var(--ui-text-secondary)'},children:[labelDot(labelColor(label.color),7),labelName(tr,label)]}):null}
  const content=!owner?placeholder([jsx('span',{children:routeStatus},'message'),phase!=='loading'?jsx('button',{onClick:retryRoutes,children:tr('common.retry')},'retry'):null]):q.isPending?placeholder(listStatus,q.fetchStatus!=='idle'):!listReady?placeholder([jsx('span',{role:'alert',children:listStatus},'message'),retryList()]):jsxs(React.Fragment,{children:[
   jsx('style',{children:rowArcCss}),
-  jsx(RecentScroll,{style:recentList,revision:Math.min(count,rows.length),onBottomChange:setAtBottom,children:rows.length?rows.slice(0,count).map(row=>jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',gap:10,textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):(projection||activity[row.id]!=='background')&&completion.watermark(owner,row.id).length?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':tr('completion.unread'),title:tr('completion.unread'),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{...ellipsis,display:'block',fontSize:12,color:'var(--ui-text-primary)'},title:row.title||tr('session.untitled'),children:row.title||tr('session.untitled')}),jsx('span',{style:{...ellipsis,display:'block',fontSize:11,marginTop:0},title:projectLabel(row.id),children:'▧ '+projectLabel(row.id)})]}),jsx('span',{'aria-hidden':true,style:recentChevron,children:'›'})]},row.id)):tr('session.empty')},baseCount),
+  jsx(RecentScroll,{style:recentList,revision:Math.min(count,listed.length),onBottomChange:setAtBottom,children:listed.length?listed.slice(0,count).map(row=>jsxs('div',{'data-recent-item':true,style:{position:'relative',height:recentRowHeight},children:[jsxs('button',{'data-recent-row':true,type:'button',disabled:busy,onClick:()=>open(row.id),style:{position:'relative',height:recentRowHeight,boxSizing:'border-box',minWidth:0,width:'100%',display:'flex',alignItems:'center',textAlign:'left',color:'inherit',border:0,borderRadius:7,padding:`9px ${recentRowPaddingRight+recentChevron.width+10}px 9px ${recentRowPadding}px`,background:'transparent',cursor:'pointer'},children:[['working','background'].includes(activity[row.id])?jsx('span',{'data-session-arc':true,'aria-hidden':true}):null,jsx('span',{'data-session-indicator':true,style:{position:'absolute',left:0,top:0,pointerEvents:'none'},children:activity[row.id]==='waiting'?jsx('span',{'data-session-waiting':true,role:'img','aria-label':tr('sessionActivity.waiting'),title:tr('sessionActivity.waiting'),style:{display:'block',fontSize:14,lineHeight:1},children:'✋'}):(projection||activity[row.id]!=='background')&&rowUnread(row.id)?jsx('span',{'data-session-completion-badge':true,role:'img','aria-label':unreadLabel(row.id),title:unreadLabel(row.id),style:{...unreadCircle,display:'block',position:'relative',left:-2,top:-2}}):null}),jsxs('span',{style:{minWidth:0,flex:'1 1 auto'},children:[line('strong',row.title||tr('session.untitled'),row.title||tr('session.untitled'),{fontSize:12,color:'var(--ui-text-primary)'},row.pinned&&sdk.Codicon?jsx('span',{'data-session-pinned':true,role:'img','aria-label':tr('session.pinned'),title:tr('session.pinned'),style:{flex:'none',display:'inline-flex',marginLeft:4,color:'var(--ui-text-secondary)'},children:jsx(sdk.Codicon,{name:'pinned',size:'0.75rem','aria-hidden':true})}):null),line('span',projectLabel(row.id),'▧ '+projectLabel(row.id),{fontSize:11,marginTop:0,justifyContent:'flex-end'},rowLabel(labelOf(row)))]})]}),rowActions.menu(row,busy)]},row.id)):tr('session.empty')},baseCount),
   q.isError?jsxs('div',{role:'alert',children:[listStatus,retryList()]}):null,
   error?jsx('div',{role:'alert',children:localizeError(error)}):null,
   projects.isError?jsx('button',{onClick:()=>setProjectGeneration(n=>n+1),children:tr('project.retry')}):null
  ]})
- return jsxs('div',{style:recentLayout,children:[header,content,footer]})
+ return jsxs('div',{style:recentLayout,children:[header,content,footer,rowActions.dialog]})
+}
+const labelText={display:'inline-flex',alignItems:'center',gap:4,whiteSpace:'nowrap'}
+const labelDot=(color,size)=>jsx('span',{'aria-hidden':true,style:{flex:'none',width:size,height:size,borderRadius:'50%',background:color}})
+// Names give way to dot and count when they do not fit, and a strip still too long scrolls. The full
+// width is only known while names are shown, so new content renders with them and is measured before paint.
+function LabelFilters({items,active,onPick}){
+ const tr=useTranslator(),strip=useRef(null),[size,setSize]=useState({}),content=JSON.stringify(items.map(x=>[x.id,x.name,x.count]))
+ const compact=size.content===content&&size.need>size.room
+ React.useLayoutEffect(()=>{
+  const el=strip.current
+  const measure=()=>{
+   const first=el.firstElementChild,last=el.lastElementChild,room=el.clientWidth,full=el.dataset.compact?null:last.offsetLeft+last.offsetWidth-first.offsetLeft
+   setSize(old=>{const need=full??old.need;return old.content===content&&old.need===need&&old.room===room?old:{content,need,room}})
+  }
+  measure()
+  if(typeof ResizeObserver==='undefined')return
+  const observer=new ResizeObserver(measure);for(const x of [el,...el.children])observer.observe(x)
+  return()=>observer.disconnect()
+ },[content])
+ return jsx('div',{'data-label-filters':true,'data-compact':compact||undefined,ref:strip,onWheel:e=>{if(!e.deltaX)e.currentTarget.scrollLeft+=e.deltaY},style:{display:'flex',alignItems:'center',gap:2,height:'100%',minWidth:0,flex:'1 1 auto',margin:'0 4px 0 6px',overflowX:'auto',overflowY:'hidden',scrollbarWidth:'none'},children:items.map(({id,color,name,count},i)=>{
+  const hint=tr('session.showLabel',name,count),pressed=id===active
+  return jsxs('button',{'data-label-filter':id,type:'button','aria-pressed':pressed,'aria-label':hint,title:hint,onFocus:e=>e.currentTarget.scrollIntoView?.({block:'nearest',inline:'nearest'}),onClick:()=>onPick(pressed?null:id),style:{...labelText,gap:3,flex:'none',height:'100%',maxHeight:18,marginLeft:i?0:'auto',padding:'0 3px',border:0,borderRadius:5,outlineOffset:-2,fontSize:10,lineHeight:'12px',cursor:'pointer',color:pressed?'var(--ui-text-primary)':'var(--ui-text-secondary)',background:pressed?'var(--ui-control-active-background)':'transparent'},children:[labelDot(color,6),compact?null:name,jsx('span',{children:count})]},id)
+ })})
 }
 const unreadCircle={width:10,height:10,borderRadius:'50%',background:'var(--ui-red, #e53935)'}
 function FolderBreadcrumbs({root,path,busy,go}){
@@ -1177,6 +1324,93 @@ function useProjectRowActions({owner,isCurrent,getLiveOwner,projectOpen,choices,
  }
  return {menu,dialog:dialog?jsx(ProjectRowDialog,{action:dialog,close:closeDialog,restoreFocus:e=>restoreFocus(dialog.target,e),valid:()=>actionValid(dialog.target),onSave:params=>{if(layer.current?.kind!=='dialog'||layer.current.target!==dialog.target||rowChanges.current.has(ownerKey)||!actionValid(dialog.target))return;closeDialog();void run(dialog.target,dialog.kind,params)}}):null,
   notice:notice||pending?.sent&&!pending.inflight?jsxs('div',{role:'alert',style:{fontSize:12,overflowY:'auto',flexShrink:1},children:[notice?tr(notice):tr(pending.acknowledged?'project.actionRefreshFailed':'project.changeUnknown',pending.label),!notice&&qualified?jsx(sdk.Button,{type:'button',size:'sm',variant:'ghost',onClick:()=>void run(capture(null,null),null,{},pending),children:tr('project.checkChange')}):null]}):null}
+}
+
+function SessionRenameDialog({target,close,restoreFocus,valid,onSave}){
+ const tr=useTranslator(),input=useRef(null),title=target.row.title.trim(),[name,setName]=useState(target.row.title),next=name.trim()
+ const ready=!!next&&next!==title&&valid()
+ return jsx(sdk.Dialog,{open:true,onOpenChange:open=>{if(!open)close()},children:jsxs(sdk.DialogContent,{className:'max-w-md','data-session-rename':true,onInteractOutside:e=>e.preventDefault(),onOpenAutoFocus:e=>{e.preventDefault();input.current?.focus();input.current?.select()},onCloseAutoFocus:restoreFocus,children:[
+  jsxs(sdk.DialogHeader,{children:[jsx(sdk.DialogTitle,{children:tr('session.renameTitle')}),jsx(sdk.DialogDescription,{children:tr('session.actionTarget',target.title,target.owner.name)})]}),
+  jsxs('form',{onSubmit:e=>{e.preventDefault();if(ready)onSave(next)},children:[jsx(sdk.Input,{ref:input,'aria-label':tr('session.name'),value:name,onChange:e=>setName(e.target.value)}),jsxs(sdk.DialogFooter,{className:'mt-3',children:[jsx(sdk.Button,{type:'button',variant:'ghost',onClick:close,children:tr('common.cancel')}),jsx(sdk.Button,{type:'submit',disabled:!ready,children:tr('common.save')})]})]})
+ ]})})
+}
+const sessionMenuWidth=24,sessionActionsRunning=new Set()
+// Choosing the current label again clears it.
+const labelItems=(tr,item,labels,current,disabled,choose)=>labels.map(({id,name,color})=>item('label:'+id,labelName(tr,{id,name}),jsx('span',{'aria-hidden':true,style:{flex:'none',width:14,display:'grid',placeItems:'center'},children:labelDot(labelColor(color),8)}),disabled,target=>choose(target,current===id?null:id),{role:'menuitemcheckbox','aria-checked':current===id},current===id?jsx(sdk.Codicon,{name:'check',size:'0.875rem','aria-hidden':true,style:{marginLeft:'auto'}}):null))
+function useSessionRowActions({owner,panel,rows,marks,completion,isUnread,open,setError}){
+ const tr=useTranslator(),[menuId,setMenuId]=useState(null),[dialog,setDialog]=useState(null),[,refresh]=useState(0)
+ const mounted=useRef(null),layer=useRef(null)
+ function setLayer(kind,target){layer.current={kind,target};panel.rowLayer.current=layer.current}
+ function clearLayer(){if(panel&&panel.rowLayer.current===layer.current)panel.rowLayer.current=null;layer.current=null}
+ React.useLayoutEffect(()=>{mounted.current={};return()=>{mounted.current=null;clearLayer()}},[])
+ const capture=(row,trigger)=>({row,trigger,title:row.title||tr('session.untitled'),owner:{...owner,route:{...owner.route}},epoch:sdk.gatewayActivationEpoch?.(),profile:host.state.gatewayProfile.get(),mount:mounted.current})
+ const inScope=target=>!!target?.mount&&target.mount===mounted.current&&panel.isCurrent()&&host.state.gatewayProfile.get()===target.profile&&sdk.gatewayActivationEpoch?.()===target.epoch&&!!panel.getLiveOwner(launchDestination(target.owner))
+ // A list or label refresh can remove the row under an open menu.
+ React.useLayoutEffect(()=>{
+  const {kind,target}=layer.current||{}
+  if(target&&(!inScope(target)||!rows?.some(row=>row.id===target.row.id)||kind==='menu'&&!target.trigger?.isConnected)){clearLayer();setMenuId(null);setDialog(null)}
+ })
+ const fail=(target,key,error)=>{if(inScope(target))setError({message:()=>tr(key,errorMessage(error,tr)||tr('errors.unknown'))})}
+ async function run(target,operation,payload,done,failure){
+  const key=sessionWriteKey(target.owner,target.row.id)
+  if(!inScope(target)||sessionActionsRunning.has(key))return
+  sessionActionsRunning.add(key);refresh(n=>n+1);setError('')
+  try{await done(await mutateSession(target.owner,target.row.id,operation,payload))}
+  catch(error){fail(target,typeof failure==='function'?failure(error):failure,error)}
+  finally{sessionActionsRunning.delete(key);refresh(n=>n+1)}
+ }
+ const rename=(target,title)=>run(target,'rename',{title},result=>patchRecent(target.owner,target.row.id,{title:typeof result?.title==='string'&&result.title?result.title:title}),'session.renameFailure')
+ const pin=(target,pinned)=>run(target,'sidebar',{pinned},()=>patchRecent(target.owner,target.row.id,{pinned}),'session.pinFailure')
+ const refreshList=target=>void sdk.queryClient?.invalidateQueries?.(recentOwnerFilter(target.owner))
+ // Only an answer from the gateway proves that no branch exists. Anything else is reported, never resent.
+ const branch=target=>run(target,'branch',{},async result=>{
+  const id=result?.branched_session_id
+  if(typeof id!=='string'||!id)throw new Error(tr('errors.responseFormat'))
+  refreshList(target)
+  if(inScope(target))await open(id)
+ },error=>{
+  if(error instanceof LocalizedError||error?.data!=null||error?.code!=null)return 'session.branchFailure'
+  refreshList(target)
+  return 'session.branchUnknown'
+ })
+ async function copyId(target){
+  setError('')
+  try{if(typeof sdk.writeClipboardText==='function')await sdk.writeClipboardText(target.row.id);else await navigator.clipboard.writeText(target.row.id)}
+  catch(error){fail(target,'session.copyFailure',error)}
+ }
+ function mark(target,change,failure){setError('');void change().catch(error=>fail(target,failure,error))}
+ function setRead(target,row,read){
+  if(!read){mark(target,()=>marks.markUnread(owner,row),'session.unreadFailure');return}
+  void (completion.ackSession?completion.ackSession(owner,row.id):completion.ack(owner,row.id,completion.watermark(owner,row.id,true)))
+  if(marks)mark(target,()=>marks.clearUnread(owner.route.targetProfile,row.id),'session.unreadFailure')
+ }
+ function menu(row,busy){
+  if(!panel||!owner||!['DropdownMenu','DropdownMenuContent','DropdownMenuItem','DropdownMenuSeparator','DropdownMenuTrigger','Codicon'].every(k=>sdk[k]))return null
+  const title=row.title||tr('session.untitled'),labels=marks?.labels??builtInLabels,label=marks?.find(owner,row.id)?.label,unread=isUnread(row.id)
+  const writable=typeof host.requestProfile==='function'&&typeof sdk.randomUuid==='function'&&!sessionActionsRunning.has(sessionWriteKey(owner,row.id))
+  const editor=['Dialog','DialogContent','DialogHeader','DialogTitle','DialogDescription','DialogFooter','Button','Input'].every(k=>sdk[k])
+  let button=null
+  const item=(key,text,icon,disabled,act,extra,end)=>jsxs(sdk.DropdownMenuItem,{...extra,disabled,onSelect:()=>{const target=layer.current?.target;if(target?.row.id===row.id&&inScope(target))act(target)},children:[icon,text,end]},key)
+  const action=(key,icon,disabled,act)=>item(key,tr('session.'+key),jsx(sdk.Codicon,{name:icon,size:'0.875rem','aria-hidden':true}),disabled,act)
+  return jsxs(sdk.DropdownMenu,{modal:false,open:menuId===row.id,onOpenChange:show=>{
+   if(show){if(panel.dialogActive.current||layer.current?.kind==='dialog')return;setLayer('menu',capture(row,button));setMenuId(row.id)}
+   else{setMenuId(id=>id===row.id?null:id);if(layer.current?.kind==='menu'&&layer.current.target.row.id===row.id)clearLayer()}
+  },children:[
+   jsx(sdk.DropdownMenuTrigger,{asChild:true,children:jsx('button',{type:'button',ref:node=>{button=node},'data-session-menu':true,disabled:busy,'aria-label':tr('session.menu',title),style:{...s.button,position:'absolute',right:recentRowPaddingRight+(recentChevron.width-sessionMenuWidth)/2,top:(recentRowHeight-28)/2,width:sessionMenuWidth,height:28,display:'grid',placeItems:'center',padding:0,border:0,cursor:'pointer'},children:jsx(sdk.Codicon,{name:'kebab-vertical',size:'0.75rem','aria-hidden':true})})}),
+   jsxs(sdk.DropdownMenuContent,{align:'end','aria-label':tr('session.menu',title),style:{zIndex:51},onCloseAutoFocus:e=>{if(layer.current?.kind==='dialog'||!panel.isCurrent())e.preventDefault()},children:[
+    ...labelItems(tr,item,labels,label,!marks?.ready,(target,next)=>mark(target,()=>marks.setLabel(owner,row,next),'session.labelFailure')),
+    labels.length?jsx(sdk.DropdownMenuSeparator,{},'actions'):null,
+    row.botChat?null:action('rename','edit',!writable||!editor,target=>{setLayer('dialog',target);setDialog(target)}),
+    row.botChat?null:action(row.pinned?'unpin':'pin','pin',!writable,target=>void pin(target,!row.pinned)),
+    unread?action('markRead','mail-read',false,target=>setRead(target,row,true)):action('markUnread','mail',!marks?.ready,target=>setRead(target,row,false)),
+    action('copyId','copy',false,target=>void copyId(target)),
+    row.botChat?null:jsx(sdk.DropdownMenuSeparator,{},'work'),
+    row.botChat?null:action('branch','repo-forked',!writable,target=>void branch(target))
+   ]})
+  ]})
+ }
+ const closeDialog=()=>{clearLayer();setDialog(null)}
+ return {menu,dialog:dialog?jsx(SessionRenameDialog,{target:dialog,close:closeDialog,valid:()=>inScope(dialog),restoreFocus:e=>{e.preventDefault();if(inScope(dialog))dialog.trigger?.focus({preventScroll:true})},onSave:title=>{if(layer.current?.target!==dialog||!inScope(dialog))return;closeDialog();void rename(dialog,title)}}):null}
 }
 
 function ProjectDialog({owner:ownerProp,ownerName,isCurrent,onClose,onCreated,onRefresh,unknownProjects}){
@@ -1546,7 +1780,7 @@ function fleetInventoryKey(inventory,connection){
  if(!routes.length||new Set(routes.map(r=>r.profile)).size!==routes.length||routes.some(r=>!wireId(r.profile)||!wireId(r.targetProfile)||!['local','remote'].includes(r.mode)))return null
  return JSON.stringify(routes.map(r=>JSON.stringify([r.profile,r.targetProfile,r.mode])).sort())
 }
-async function readFleet(rest,path,timeoutMs,connection,check,version3,previousLegacy,confirmV3=(data)=>data){
+async function readFleet(rest,path,timeoutMs,connection,check,version3,previousLegacy,confirmV3=(data)=>data,options={method:'GET'}){
  const inventory=()=>scopedInventory(connection).catch(()=>null)
  const focus=()=>host.state.focusedSessionOwner?.get?.()
  const proveFocus=routes=>{const owner=focus();return !owner||owner.connectionId===connection&&routes?.some(r=>r?.connectionId===connection&&r.profile===owner.profile)}
@@ -1554,13 +1788,179 @@ async function readFleet(rest,path,timeoutMs,connection,check,version3,previousL
  const before=await inventory(),key=fleetInventoryKey(before,connection)
  if(!check()||(!previousLegacy||fleetSources.has(connection))&&focus()?.connectionId&&focus().connectionId!==connection||fleetSources.has(connection)&&(!key||!proveFocus(before)))throw new LocalizedError('errors.connectionChanged')
  const focusMatched=proveFocus(before)
- const data=validate(await rest(path,{method:'GET',timeoutMs}))
+ const data=validate(await rest(path,{...options,timeoutMs}))
  if(version3(data)){
   const after=validate(await inventory())
   if(!key||!focusMatched||fleetInventoryKey(after,connection)!==key||!proveFocus(after))throw new LocalizedError('errors.connectionChanged')
   return confirmV3(data,after.filter(r=>r?.connectionId===connection).map(({connectionId,profile,targetProfile,mode})=>({connectionId,profile,targetProfile,mode})))
  }
  return data
+}
+// Manual labels never follow or drive the agent's running state.
+const builtInLabels=[['in_progress','orange'],['needs_reply','red'],['done','green']].map(([id,color])=>({id,name:null,color}))
+const labelColors={red:'var(--ui-red, #e53935)',orange:'var(--ui-orange, var(--ui-accent))',yellow:'var(--ui-yellow, #c08532)',green:'var(--ui-green, var(--ui-accent))',cyan:'var(--ui-cyan, #4c7f8c)',blue:'var(--ui-blue, #0053fd)',purple:'var(--ui-purple, #9e94d5)',pink:'hsl(330 68% 58%)',gray:'var(--ui-text-tertiary, var(--ui-text-secondary))'}
+// A newer backend may know more colours.
+const labelColor=key=>Object.hasOwn(labelColors,key)?labelColors[key]:'var(--ui-accent)'
+const labelName=(tr,{id,name})=>name??tr('session.labels.'+id)
+const labelLimit=10,labelNameLimit=16,labelId=/^[a-z0-9][a-z0-9_-]{0,63}$/
+const cleanLabelName=name=>[...name.replace(/[\p{Cc}\p{Cs}]/gu,' ').trim()].slice(0,labelNameLimit).join('').trim()
+const validLabel=l=>typeof l?.id==='string'&&labelId.test(l.id)&&typeof l.color==='string'&&(l.name===null?builtInLabels.some(b=>b.id===l.id):typeof l.name==='string'&&!!l.name&&cleanLabelName(l.name)===l.name)
+// Null means the backend predates editable labels.
+const readLabels=list=>Array.isArray(list)?list.filter((l,i)=>validLabel(l)&&list.findIndex(x=>x?.id===l.id&&validLabel(x))===i).slice(0,labelLimit).map(({id,name,color,auto})=>({id,name,color,...(auto===undefined?{}:{auto:auto===true})})):null
+// Only a named patch creates; at most one label is automatic.
+const patchLabel=(labels,{id,patch})=>!patch?labels.filter(l=>l.id!==id):(labels.some(l=>l.id===id)||!patch.name?labels:[...labels,{id}]).map(l=>l.id===id?{...l,...patch}:patch.auto?{...l,auto:false}:l)
+const missingRoute=error=>[404,405].includes(error?.status)||/(?:^\s*|error:\s*)40[45]\b|no such api endpoint|endpoint is likely missing/i.test(error?.message||'')
+const validMark=m=>wireId(m?.profile)&&Array.isArray(m.ids)&&m.ids.length>0&&m.ids.every(wireId)&&(m.source===null||typeof m.source==='string')&&(m.label===null||typeof m.label==='string'&&labelId.test(m.label))&&typeof m.unread==='boolean'&&(m.label!==null||m.unread)
+const markFields=({profile,ids,source,label,unread})=>({profile,ids,source,label,unread})
+// A null profile means the owner is not known here; the backend finds it from the session id alone.
+const isMarkOf=(mark,profile,id)=>(profile===null||mark.profile===profile)&&mark.ids.includes(id)
+const placeMark=(marks,profile,id,mark)=>[...marks.filter(m=>!isMarkOf(m,profile,id)),...(mark?[mark]:[])]
+const patchMark=(marks,{profile,id,source,patch})=>{
+ const next={profile,ids:[id],source,label:null,unread:false,...marks.find(m=>isMarkOf(m,profile,id)),...patch}
+ return placeMark(marks,profile,id,next.label||next.unread?next:null)
+}
+// The rail, every composer and the settings page share one overlay and one write queue per scope: a change made in one
+// place shows in all of them, and a read started by any of them cannot undo it.
+const markStates=new Map(),markChanges={version:0,listeners:new Set()}
+const subscribeMarks=fn=>(markChanges.listeners.add(fn),()=>markChanges.listeners.delete(fn))
+const marksVersion=()=>markChanges.version
+const marksChanged=()=>{markChanges.version++;for(const fn of [...markChanges.listeners])fn()}
+function markState(scope){
+ if(!markStates.has(scope)){
+  if(markStates.size>7)markStates.delete(markStates.keys().next().value)
+  markStates.set(scope,{seq:0,settled:[],labels:null,pending:[],edits:[],queue:Promise.resolve(),push:null})
+ }
+ return markStates.get(scope)
+}
+function useFocusedSession(){
+ const idAtom=host.state.focusedStoredSessionId,ownerAtom=host.state.focusedSessionOwner
+ const id=useSyncExternalStore(fn=>idAtom?.subscribe?.(fn)||(()=>{}),()=>idAtom?.get?.()??null,()=>null)
+ const owner=useSyncExternalStore(fn=>ownerAtom?.subscribe?.(fn)||(()=>{}),()=>ownerAtom?.get?.()??null,()=>null)
+ return [id,owner]
+}
+function useMarks(rest,{connection,profile,epoch,generation},subscribe){
+ const client=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():sdk.queryClient
+ useSyncExternalStore(subscribeMarks,marksVersion,marksVersion)
+ const state=markState(JSON.stringify([connection,profile,epoch,generation])),queryKey=['sessioncrew','session-marks',connection,profile,epoch,generation]
+ const sameScope=()=>matchesGatewayScope(connection,profile,epoch,generation)
+ // The write takes the same proof as the read: a chat focused on another connection would receive it.
+ const request=(path,options,check,parse)=>readFleet(rest,path,10000,connection,check,()=>true,false,(data,routes)=>{
+  const result=data?.version===1?parse(data,routes):null
+  if(!result)throw new LocalizedError('errors.responseFormat')
+  acceptFleetSource(connection,data.source_id)
+  return result
+ },options)
+ const q=useQuery({queryKey,enabled:!!profile&&typeof rest==='function',retry:false,staleTime:30000,refetchInterval:30000,refetchOnWindowFocus:'always',refetchOnReconnect:'always',queryFn:async({signal}={})=>{
+  const started=state.seq
+  const {marks,labels,routes}=await request('/session-marks',{method:'GET'},()=>!signal?.aborted&&sameScope(),(data,routes)=>Array.isArray(data.marks)&&{marks:data.marks.filter(validMark).map(markFields),labels:readLabels(data.labels),routes})
+  // A write acknowledged while this read was in flight is newer than its answer.
+  state.settled=state.settled.filter(write=>write.seq>started)
+  return {marks:state.settled.reduce((list,{profile,id,mark})=>placeMark(list,profile,id,mark),marks),labels:state.labels?.seq>started?state.labels.list:labels,routes}
+ }})
+ useEffect(()=>{
+  let off
+  try{
+   off=subscribe?.('plugin.sessioncrew.marks.changed',event=>{
+    // Every mounted reader hears the event; the scope's one timer makes it one refetch.
+    if(state.push||event?.connectionId!=null&&event.connectionId!==connection)return
+    state.push=setTimeout(()=>{state.push=null;if(sameScope())void client?.invalidateQueries?.({queryKey})},300)
+   })
+  }catch{/* The host does not expose a usable event subscription. */}
+  return()=>{if(typeof off==='function')off()}
+ },[subscribe,client,connection,profile,epoch,generation])
+ const ready=!!client?.setQueryData&&q.data!==undefined,routes=q.data?.routes,{pending,edits}=state
+ const labels=React.useMemo(()=>edits.reduce(patchLabel,q.data?.labels??builtInLabels),[q.data,edits])
+ // A mark may still name a label removed elsewhere. Every reader looks the id up in `labels`, so it shows as none.
+ const marks=React.useMemo(()=>pending.reduce(patchMark,q.data?.marks??[]),[q.data,pending])
+ async function write(overlay,entry,send){
+  if(!ready||!sameScope())throw new LocalizedError('errors.connectionChanged')
+  state[overlay]=[...state[overlay],entry];marksChanged()
+  const job=state.queue.then(send)
+  state.queue=job.catch(()=>{})
+  try{await job}
+  catch(error){void client.invalidateQueries?.({queryKey});throw error}
+  finally{state[overlay]=state[overlay].filter(x=>x!==entry);marksChanged()}
+ }
+ const change=(target,id,source,patch)=>write('pending',{profile:target,id,source,patch},async()=>{
+  const {mark,labels}=await request('/session-marks',{method:'POST',body:{session_id:id,...patch}},sameScope,data=>(data.mark===null||validMark(data.mark)&&(target===null||data.mark.profile===target))&&{mark:data.mark&&markFields(data.mark),labels:readLabels(data.labels)})
+  if(mark&&!mark.ids.includes(id))mark.ids=[...mark.ids,id]
+  state.settled=[...state.settled,{seq:++state.seq,profile:target,id,mark}]
+  if(labels)state.labels={seq:state.seq,list:labels}
+  client.setQueryData(queryKey,data=>data&&{...data,...(labels?{labels}:{}),marks:placeMark(data.marks,target,id,mark)})
+ })
+ // A null patch removes the label, on the server from every mark too.
+ const editLabel=(id,patch)=>write('edits',{id,patch},async()=>{
+  const labels=await request('/session-labels',{method:'POST',body:{id,label:patch}},sameScope,data=>readLabels(data.labels))
+  state.labels={seq:++state.seq,list:labels}
+  client.setQueryData(queryKey,data=>data&&{...data,labels})
+  if(!patch)void client.invalidateQueries?.({queryKey})
+ })
+ // Reads the live overlay, so a focus change and a row click cannot both clear one mark.
+ const latest=()=>state.pending.reduce(patchMark,client?.getQueryData?.(queryKey)?.marks??[])
+ const targetOf=owner=>{if(owner?.connectionId!==connection)return null;try{return routeFor(owner.profile,connection,routes).targetProfile}catch{return null}}
+ const failed=q.isError&&q.data===undefined,stored=q.data?.labels
+ // A backend from before the automatic label sends labels without `auto`; an empty list cannot tell.
+ return {ready,failed,outdated:q.data?!stored:failed&&missingRoute(q.error),autoOutdated:!!stored?.length&&stored.every(l=>l.auto===undefined),connection,routes,marks,labels,change,editLabel,latest,targetOf,refresh:()=>void client?.invalidateQueries?.({queryKey})}
+}
+function useSessionMarks(rest,scope,{showCron,hiddenMessagingSources},subscribe){
+ const {ready,connection,routes,marks,labels,change,latest,targetOf}=useMarks(rest,scope,subscribe)
+ const index=React.useMemo(()=>new Map(marks.flatMap(m=>m.ids.map(id=>[JSON.stringify([m.profile,id]),m]))),[marks])
+ const visible=m=>m.unread&&(showCron||m.source!=='cron')&&m.source!=='bot_room'&&sourceVisible(m.source,hiddenMessagingSources)
+ async function setUnread(target,id,source,unread){
+  await change(target,id,source,{unread})
+  // Keeps the native list in step. SessionCrew's mark is authoritative, so a failure here is not reported.
+  const served=routes.filter(r=>r.targetProfile===target),route=served.find(r=>r.profile===target)??served[0]
+  if(route&&typeof sdk.randomUuid==='function')void mutateSession({connectionId:connection,name:route.profile,route},id,'sidebar',{unread}).catch(()=>{})
+ }
+ async function clearUnread(target,id){const mark=latest().find(m=>isMarkOf(m,target,id));if(mark?.unread)await setUnread(target,id,mark.source,false)}
+ const rowTarget=owner=>owner?.route?.targetProfile??targetOf({connectionId:owner?.connectionId,profile:owner?.name})
+ const [focusedId,focusedOwner]=useFocusedSession()
+ // Only a change of focus reads a session, so marking the focused one unread sticks. The change waits
+ // here until marks load: focusing another profile's session also starts a new scope.
+ const focusKey=JSON.stringify([focusedOwner?.connectionId??null,focusedOwner?.profile??null,focusedId]),focus=useRef({key:focusKey,id:focusedId,owner:focusedOwner,from:null})
+ useEffect(()=>{
+  if(focus.current.key!==focusKey)focus.current={key:focusKey,id:focusedId,owner:focusedOwner,from:{id:focus.current.id,owner:focus.current.owner}}
+  const {id,owner,from}=focus.current
+  if(!from||!ready)return
+  focus.current.from=null
+  const target=targetOf(owner),mark=target&&latest().find(m=>isMarkOf(m,target,id))
+  // Compression renames the focused session without moving the focus.
+  if(!mark||targetOf(from.owner)===target&&mark.ids.includes(from.id))return
+  void clearUnread(target,id).catch(()=>{})
+ },[focusKey,ready,scope.connection,scope.profile,scope.epoch,scope.generation])
+ return {ready,labels,clearUnread,
+  find:(owner,id)=>index.get(JSON.stringify([rowTarget(owner),id])),
+  hasUnread:target=>marks.some(m=>m.profile===target&&visible(m)),
+  canClear:owner=>{const target=rowTarget(owner);return ready&&marks.some(m=>m.profile===target&&m.unread)},
+  setLabel:(owner,row,label)=>change(rowTarget(owner),row.id,row.sourceConflict?null:row.source,{label}),
+  markUnread:(owner,row)=>setUnread(rowTarget(owner),row.id,row.sourceConflict?null:row.source,true),
+  clearAll:owner=>{const target=rowTarget(owner);return Promise.all(latest().filter(m=>m.profile===target&&m.unread).map(m=>setUnread(target,m.ids.at(-1),m.source,false)))}}
+}
+const composerLabelParts=['DropdownMenu','DropdownMenuContent','DropdownMenuItem','DropdownMenuTrigger','Codicon']
+// Balances the gap to the host's divider above with the taller empty line of the input below, which the
+// row overlaps by the negative margin; it is only as wide as its button, so the input stays clickable.
+const composerLabelRow={display:'flex',alignItems:'center',alignSelf:'flex-start',position:'relative',zIndex:1,boxSizing:'border-box',height:26,flex:'none',minWidth:0,margin:'0 0 -3px',padding:'6px 2px 0'}
+// The label of the session this composer belongs to, in the strip above its input.
+function ComposerLabel({rest,subscribe}){
+ const tr=useTranslator(),id=sdk.useComposerSession().storedSessionId,[focusedId,focusedOwner]=useFocusedSession()
+ const {ready,failed,connection,marks,labels,change,targetOf,refresh}=useMarks(rest,useActivityScope(),subscribe)
+ // The host names the owner of the focused session only, so keep it for when the focus moves to another chat.
+ const known=useRef(null);if(known.current?.id!==id)known.current={id,owner:null}
+ if(id&&id===focusedId&&focusedOwner)known.current.owner=focusedOwner
+ // Compression gives the open session a new id, which the marks read so far do not list.
+ const last=useRef(id);useEffect(()=>{if(last.current===id)return;last.current=id;if(id)refresh()},[id])
+ const {owner}=known.current
+ if(failed||owner?.connectionId&&owner.connectionId!==connection)return null
+ if(ready&&!labels.length)return null
+ // Holds the row while a session loads, so the composer does not jump. A new draft has nothing to label.
+ if(!id||!ready)return id||focusedId?jsx('div',{'aria-hidden':true,style:composerLabelRow}):null
+ const target=owner?targetOf(owner):null,found=marks.filter(m=>isMarkOf(m,target,id)),label=found.length===1?labels.find(l=>l.id===found[0].label):null,text=label&&labelName(tr,label)
+ const choose=(_,next)=>void change(target,id,null,{label:next}).catch(error=>host.notify?.({kind:'error',message:tr('session.labelFailure',errorMessage(error,tr)||tr('errors.unknown'))}))
+ const item=(key,text,icon,disabled,act,extra,end)=>jsxs(sdk.DropdownMenuItem,{...extra,disabled,onSelect:()=>act(),children:[icon,text,end]},key)
+ return jsx('div',{'data-composer-label':label?.id??'',style:composerLabelRow,children:jsxs(sdk.DropdownMenu,{modal:false,children:[
+  jsx(sdk.DropdownMenuTrigger,{asChild:true,children:jsxs('button',{type:'button','aria-label':label?tr('session.currentLabel',text):undefined,style:{...labelText,height:20,padding:'0 6px',border:0,borderRadius:6,background:'transparent',cursor:'pointer',fontSize:11,lineHeight:'20px',color:label?'var(--ui-text-secondary)':'var(--ui-text-tertiary, var(--ui-text-secondary))'},children:[label?labelDot(labelColor(label.color),7):jsx(sdk.Codicon,{name:'tag',size:'0.75rem','aria-hidden':true}),text??tr('session.addLabel')]})}),
+  jsx(sdk.DropdownMenuContent,{side:'top',align:'start','aria-label':tr('session.addLabel'),children:labelItems(tr,item,labels,label?.id,false,choose)})
+ ]})})
 }
 const statusSources=['gateway','turns','prompts','children','background']
 function normalizeStatusEvidence(row,started){
@@ -1950,6 +2350,7 @@ function useCompletionV3(storage,connection,scope,sameScope,q,queryClient,queryK
   watermark:(owner,id)=>relevant(entryFor(ownerTarget(owner)),id).filter(visible).map(e=>completionKey(entryFor(ownerTarget(owner)),e)),
   ack:async()=>{}, // Opening a row is not acknowledgement; the two focus atoms are.
   ackAll:(owner,stillSelected=()=>true)=>{const profile=ownerTarget(owner),entry=entryFor(profile);return ack(profile,new Set(relevant(entry).map(e=>completionKey(entry,e))),stillSelected,inventory=>ownerTarget(owner,inventory)===profile)},
+  ackSession:(owner,id)=>{const profile=ownerTarget(owner),entry=entryFor(profile);return ack(profile,new Set(relevant(entry,id).map(e=>completionKey(entry,e))),()=>true,inventory=>ownerTarget(owner,inventory)===profile)},
   unreadSince:profile=>Math.max(0,...relevant(entryFor(profile)).filter(visible).map(e=>state.observed.get(completionKey(entryFor(profile),e))||0))||null,
   clearedAt:profile=>state.cleared.get(completionOwnerKey(connection,state.source,profile)),
   error:state.failed?t('completion.saveFailed'):q.isError?t('completion.unavailable'):state.full?t('completion.partial'):state.gap?t('completion.rebuilt'):state.partial?t('completion.partial'):null}
@@ -2192,15 +2593,131 @@ function createPreferences(storage){
  Promise.resolve().then(async()=>{if(!storage?.get||!storage?.set)throw Error();const saved=await storage.get('display-settings-v1');if(saved!==undefined&&saved!==null){if(!valid(saved))throw Error();value={hideOffline:saved.hideOffline,showCron:saved.showCron,showBotChat:saved.showBotChat??false,developerMode:saved.developerMode??false,hiddenMessagingSources:[...new Set(saved.hiddenMessagingSources??(saved.hideMessaging?legacyMessagingSources:[]))],hiddenProfiles:[...new Set(saved.hiddenProfiles)],recentSessionCount:normalizeRecentSessionCount(saved.recentSessionCount)}}ready=true;emit()}).catch(()=>{error={translationKey:'settings.readFailed'};emit()})
  return {get:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},observe:sources=>{if(JSON.stringify(observedSources)!==JSON.stringify(sources)){observedSources=sources;emit()}},save:async next=>{if(!ready||pending||!valid(next)||!Array.isArray(next.hiddenMessagingSources)||!recentSessionCounts.includes(next.recentSessionCount))return;pending=true;error='';emit();const n=++version;try{await storage.set('display-settings-v1',next);const saved=await storage.get('display-settings-v1');if(JSON.stringify(saved)!==JSON.stringify(next))throw Error();if(n===version)value=next}catch{error={translationKey:'settings.saveFailed'}}finally{pending=false;emit()}}}
 }
-function Settings({preferences}){
+const labelIcon=(name,fallback)=>sdk.Codicon?jsx(sdk.Codicon,{name,size:'0.875rem','aria-hidden':true}):fallback
+const composingKey=e=>e.nativeEvent.isComposing||e.keyCode===229
+// Focus also leaves the document's active element alone when the whole window is deactivated.
+const windowBlur=e=>document.activeElement===e.target
+function LabelRow({label,panel,setPanel,used,disabled,buttonStyle,onSave,onRemove}){
+ const tr=useTranslator(),panelId=React.useId(),[text,setText]=useState(null),colorButton=useRef(null),trash=useRef(null),input=useRef(null),composed=useRef('')
+ const {draft,color}=label,stored=draft?label.name:labelName(tr,label),value=text??stored,title=stored||tr('settings.newLabel'),blank=!cleanLabelName(value)
+ const colorName=key=>Object.hasOwn(labelColors,key)?tr('settings.colors.'+key):key
+ const limited=(next,old)=>[...next].length<=labelNameLimit?next:[...old].length>=labelNameLimit?old:[...next].slice(0,labelNameLimit).join('')
+ const commit=()=>{
+  const name=cleanLabelName(value)
+  if(name&&(draft||name!==stored))onSave(draft?{name,color}:{name})
+  setText(null)
+ }
+ const close=()=>{(panel==='remove'?trash:colorButton).current?.focus();setPanel(null)}
+ const pick=key=>{(draft?input:colorButton).current?.focus();setPanel(null);if(key!==color)onSave({color:key})}
+ const consume=e=>{e.preventDefault();e.stopPropagation()}
+ const onNameKey=e=>{
+  if(composingKey(e))return
+  if(e.key==='Enter'){e.preventDefault();if(draft&&blank)onRemove(true);else commit()}
+  else if(e.key==='Escape'&&(draft||value!==stored)){consume(e);if(draft)onRemove(true);else setText(null)}
+ }
+ // A blank draft goes away on blur, so its own buttons must not take the focus before their click.
+ const keepFocus=draft?e=>e.preventDefault():undefined
+ const iconButton={...buttonStyle,flex:'none',display:'grid',placeItems:'center',width:30,height:30,padding:0}
+ const box={display:'flex',flexWrap:'wrap',alignItems:'center',gap:6,padding:'6px 0 4px'}
+ return jsxs('div',{'data-label-row':label.id,'data-label-draft':draft||undefined,style:{padding:'3px 0'},
+  onKeyDown:e=>{if(panel&&e.key==='Escape'&&!composingKey(e)){consume(e);close()}},
+  onBlur:e=>{if(draft&&blank&&!windowBlur(e)&&!e.currentTarget.contains(e.relatedTarget))onRemove(false)},children:[
+  jsxs('div',{style:{display:'flex',alignItems:'center',gap:8},children:[
+   jsx('button',{ref:colorButton,type:'button',disabled,'aria-label':tr('settings.labelColor',title,colorName(color)),title:colorName(color),'aria-expanded':panel==='color','aria-controls':panel==='color'?panelId:undefined,onMouseDown:keepFocus,onClick:()=>panel==='color'?close():setPanel('color'),style:iconButton,children:labelDot(labelColor(color),12)}),
+   jsx(sdk.Input||'input',{ref:input,'aria-label':tr('settings.labelName',title),value,disabled,autoFocus:draft,placeholder:draft?tr('settings.newLabel'):undefined,
+    onChange:e=>setText(e.nativeEvent.isComposing?e.target.value:limited(e.target.value,value)),onCompositionStart:()=>{composed.current=value},onCompositionEnd:e=>setText(limited(e.target.value,composed.current)),
+    onKeyDown:onNameKey,onBlur:e=>{if(!windowBlur(e)&&!(draft&&blank))commit()},style:{flex:'1 1 auto',minWidth:0,maxWidth:260,height:30}}),
+   jsx('button',{ref:trash,type:'button',disabled,'aria-label':tr('settings.removeLabelNamed',title),title:tr('settings.removeLabel'),'aria-expanded':used?panel==='remove':undefined,'aria-controls':panel==='remove'?panelId:undefined,onMouseDown:keepFocus,onClick:()=>panel==='remove'?close():used?setPanel('remove'):onRemove(true),style:{...iconButton,border:0,background:'transparent',color:'var(--ui-text-secondary)'},children:labelIcon('trash','×')})
+  ]}),
+  panel==='color'?jsx('div',{id:panelId,role:'group','aria-label':tr('settings.chooseLabelColor',title),style:box,children:Object.keys(labelColors).map((key,i)=>{
+   const pressed=key===color
+   return jsx('button',{type:'button','data-label-color':key,disabled,'aria-pressed':pressed,'aria-label':colorName(key),title:colorName(key),autoFocus:pressed||!i&&!Object.hasOwn(labelColors,color),onClick:()=>pick(key),style:{...iconButton,width:28,height:28,...(pressed?{border:'1px solid var(--ui-accent)',background:'var(--ui-control-active-background)'}:{border:'1px solid transparent',background:'transparent'})},children:labelDot(labelColor(key),14)},key)
+  })}):panel==='remove'?jsxs('div',{id:panelId,role:'group','aria-label':tr('settings.removeLabelNamed',title),style:box,children:[
+   jsx('span',{id:panelId+'-text',style:{fontSize:12,lineHeight:1.5,color:'var(--ui-text-primary)',marginRight:4,overflowWrap:'anywhere'},children:tr('settings.removeLabelConfirm',title,used)}),
+   jsxs('div',{style:{display:'flex',gap:8},children:[
+    jsx('button',{type:'button',disabled,'aria-describedby':panelId+'-text',onClick:()=>onRemove(true),style:{...buttonStyle,color:'var(--ui-red, #e53935)'},children:tr('settings.removeLabel')}),
+    jsx('button',{type:'button',autoFocus:true,'aria-describedby':panelId+'-text',onClick:close,style:buttonStyle,children:tr('common.cancel')})
+   ]})
+  ]}):null
+ ]})
+}
+function AutoLabel({labels,current,buttonStyle,onChoose,focusSwitch}){
+ const tr=useTranslator(),box=useRef(null),focused=useRef(false)
+ // A failed save or a label removed elsewhere can take away the button that has the focus.
+ React.useLayoutEffect(()=>{
+  if(!focused.current||box.current?.contains(document.activeElement))return
+  if(box.current)box.current.querySelector('[aria-checked=true]').focus()
+  else{focused.current=false;focusSwitch()}
+ })
+ if(!current)return null
+ const onKeyDown=e=>{
+  const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key]
+  if(!step||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return
+  e.preventDefault()
+  const all=[...e.currentTarget.children],next=(all.indexOf(e.target)+step+all.length)%all.length
+  all[next].focus();onChoose(labels[next].id)
+ }
+ return jsx('div',{ref:box,role:'radiogroup','aria-label':tr('settings.autoLabelChoice'),onKeyDown,onFocus:()=>{focused.current=true},onBlur:e=>{if(!windowBlur(e))focused.current=false},style:{display:'flex',flexWrap:'wrap',gap:8},children:labels.map(label=>{
+  const checked=label.id===current.id
+  return jsxs('button',{type:'button',role:'radio','data-auto-label':label.id,'aria-checked':checked,tabIndex:checked?0:-1,onClick:()=>onChoose(label.id),style:{...buttonStyle,display:'inline-flex',alignItems:'center',gap:6,maxWidth:'100%',textAlign:'left',...(checked?{border:'1px solid var(--ui-accent)',background:'var(--ui-control-active-background)'}:null)},children:[labelDot(labelColor(label.color),8),jsx('span',{style:{minWidth:0,overflowWrap:'anywhere'},children:labelName(tr,label)})]},label.id)
+ })})
+}
+function LabelSettings({rest,scope,subscribe,description,buttonStyle,toggle}){
+ const tr=useTranslator(),{ready,failed,outdated,autoOutdated,marks,labels,editLabel}=useMarks(rest,scope,subscribe),autoSwitch=useRef(null)
+ const [drafts,setDrafts]=useState([]),[panel,setPanel]=useState(null),[error,setError]=useState(null),add=useRef(null),focusAdd=useRef(false)
+ const editable=ready&&!outdated,unavailable=typeof rest!=='function'||failed
+ const listed=editable?[...labels,...drafts.filter(d=>!labels.some(l=>l.id===d.id))]:outdated?labels:[]
+ const full=listed.length>=labelLimit,addDisabled=!editable||full||typeof sdk.randomUuid!=='function'
+ // Removing a row takes the focus with it, and only this render can enable the button again.
+ React.useLayoutEffect(()=>{if(focusAdd.current){focusAdd.current=false;add.current?.focus()}})
+ const drop=id=>setDrafts(list=>list.filter(d=>d.id!==id))
+ async function save(id,patch){
+  setError(null)
+  try{await editLabel(id,patch);drop(id)}
+  catch(e){setError({message:()=>tr('settings.labelFailure',errorMessage(e,tr)||tr('errors.unknown'))})}
+ }
+ // A draft keeps its id and text until it is stored, so trying again cannot create a second label.
+ const change=(label,patch)=>{
+  if(label.draft)setDrafts(list=>list.map(d=>d.id===label.id?{...d,...patch}:d))
+  if(!label.draft||patch.name)void save(label.id,patch)
+ }
+ const remove=(label,refocus)=>{
+  focusAdd.current=refocus;setPanel(null);drop(label.id)
+  if(!label.draft)void save(label.id,null)
+ }
+ const create=()=>{
+  const color=Object.keys(labelColors).find(key=>!listed.some(l=>l.color===key))??'gray'
+  setPanel(null);setDrafts(list=>[...list,{id:sdk.randomUuid().toLowerCase(),name:'',color,draft:true}])
+ }
+ const auto=editable?labels.find(l=>l.auto):undefined
+ const setAuto=on=>{const label=on?labels.find(l=>l.id==='in_progress')??labels[0]:auto;if(label)void save(label.id,{auto:on})}
+ const note=editable?null:outdated?'settings.labelsOutdated':unavailable?'settings.labelsUnreachable':'settings.labelsLoading'
+ const noteLine=key=>jsx('p',{'data-label-note':true,style:{...description,color:'var(--ui-text-primary)'},children:tr(key)})
+ return jsxs('section',{'data-label-settings':true,'aria-label':tr('settings.labels'),style:{padding:'12px 0'},children:[
+  jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.labels')}),
+  jsx('p',{style:description,children:tr('settings.labelsHelp')}),
+  note?noteLine(note):null,
+  jsx('div',{style:{marginTop:8},children:listed.map(label=>jsx(LabelRow,{label,disabled:!editable,used:marks.filter(m=>m.label===label.id).length,panel:panel?.id===label.id?panel.kind:null,setPanel:kind=>setPanel(kind&&{id:label.id,kind}),buttonStyle:{...buttonStyle,cursor:editable?'pointer':'default',opacity:editable?1:.55},onSave:patch=>change(label,patch),onRemove:refocus=>remove(label,refocus)},label.id))}),
+  jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10,marginTop:5},children:[
+   // Keeps a draft's field focused through the press, so its row cannot move the button away from the click.
+   jsxs('button',{ref:add,type:'button','data-label-add':true,disabled:addDisabled,onMouseDown:e=>e.preventDefault(),onClick:create,style:{...buttonStyle,display:'inline-flex',alignItems:'center',gap:6,cursor:addDisabled?'default':'pointer',opacity:addDisabled?.55:1},children:[labelIcon('add','+'),tr('settings.addLabel')]}),
+   editable&&full?jsx('span',{style:{fontSize:12,color:'var(--ui-text-secondary)'},children:tr('settings.labelLimit',labelLimit)}):null
+  ]}),
+  toggle(tr('settings.autoLabel'),tr('settings.autoLabelHelp'),!!auto,setAuto,!editable||autoOutdated||!labels.length,autoSwitch),
+  editable&&autoOutdated?noteLine('settings.labelsOutdated'):null,
+  jsx(AutoLabel,{labels,current:auto,buttonStyle,onChoose:id=>{if(id!==auto?.id)void save(id,{auto:true})},focusSwitch:()=>autoSwitch.current?.focus()}),
+  error?jsx('p',{role:'alert',style:{...description,color:'var(--ui-red, #e53935)'},children:localizeError(error)}):null
+ ]})
+}
+function Settings({preferences,rest,subscribe}){
  const tr=useTranslator()
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const {connection:connectionId,profile,epoch,generation}=useActivityScope()
+ const scope=useActivityScope(),{connection:connectionId,profile,epoch,generation}=scope
  const q=useQuery({queryKey:['sessioncrew','settings-roster',connectionId,profile,epoch,generation],enabled:!!profile,retry:false,queryFn:async()=>{const r=await bounded(()=>host.profiles.list({connectionId,profile}),'settings.profileList');if(!Array.isArray(r?.profiles)||!matchesGatewayScope(connectionId,profile,epoch,generation))throw new LocalizedError('settings.profileUnavailable');return r.profiles.filter(p=>typeof p.name==='string'&&p.name)}})
  const save=patch=>preferences.save({hideOffline:settings.hideOffline,showCron:settings.showCron,showBotChat:settings.showBotChat,developerMode:settings.developerMode,hiddenMessagingSources:settings.hiddenMessagingSources,hiddenProfiles:settings.hiddenProfiles,recentSessionCount:normalizeRecentSessionCount(settings.recentSessionCount),...patch})
  const disabled=!settings.ready||settings.pending
  const description={fontSize:12,lineHeight:1.5,color:'var(--ui-text-secondary)',margin:'3px 0 0'}
- const toggle=(label,detail,checked,onChange)=>jsxs('div',{style:{display:'flex',gap:16,alignItems:'center',justifyContent:'space-between',padding:'12px 0'},children:[jsxs('div',{style:{minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:label}),jsx('p',{style:description,children:detail})]}),jsx('button',{type:'button',role:checked==='mixed'?'checkbox':'switch','aria-label':label,'aria-checked':checked,disabled,onClick:()=>onChange(checked==='mixed'||!checked),style:{position:'relative',flex:'0 0 auto',width:32,height:18,padding:0,border:0,borderRadius:9,cursor:disabled?'default':'pointer',background:checked?'var(--ui-accent)':'var(--ui-stroke-secondary)',opacity:disabled?0.55:1},children:jsx('span',{'aria-hidden':true,style:{position:'absolute',top:2,left:checked==='mixed'?9:checked?16:2,width:14,height:14,borderRadius:'50%',background:'var(--ui-bg-elevated)'}})})]})
+ const toggle=(label,detail,checked,onChange,off=disabled,ref)=>jsxs('div',{style:{display:'flex',gap:16,alignItems:'center',justifyContent:'space-between',padding:'12px 0'},children:[jsxs('div',{style:{minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:label}),jsx('p',{style:description,children:detail})]}),jsx('button',{ref,type:'button',role:checked==='mixed'?'checkbox':'switch','aria-label':label,'aria-checked':checked,disabled:off,onClick:()=>onChange(checked==='mixed'||!checked),style:{position:'relative',flex:'0 0 auto',width:32,height:18,padding:0,border:0,borderRadius:9,cursor:off?'default':'pointer',background:checked?'var(--ui-accent)':'var(--ui-stroke-secondary)',opacity:off?0.55:1},children:jsx('span',{'aria-hidden':true,style:{position:'absolute',top:2,left:checked==='mixed'?9:checked?16:2,width:14,height:14,borderRadius:'50%',background:'var(--ui-bg-elevated)'}})})]})
  const observed=messagingPlatforms.filter(([,sources])=>sources.some(s=>settings.observedSources.includes(s)))
  const other=messagingPlatforms.filter(p=>!observed.includes(p))
  const platform=([name,sources])=>{const count=sources.filter(s=>!settings.hiddenMessagingSources.includes(s)).length,visible=count===sources.length?true:count===0?false:'mixed';return jsx('div',{children:toggle(name,visible==='mixed'?tr('settings.partiallyShown'):null,visible,v=>save({hiddenMessagingSources:v?settings.hiddenMessagingSources.filter(s=>!sources.includes(s)):[...new Set([...settings.hiddenMessagingSources,...sources])]}))},name)}
@@ -2213,7 +2730,7 @@ function Settings({preferences}){
    return jsx('button',{type:'button',disabled,'aria-pressed':pressed,'aria-disabled':pressed||undefined,onClick:()=>{if(!pressed)save({recentSessionCount:count})},style:{...bulkStyle,...(pressed?{border:'1px solid var(--ui-accent)',background:'var(--ui-control-active-background)',fontWeight:600}:null)},children:count},count)
   })})
  ]})
- return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
+ return jsxs('div',{style:{padding:20,width:'100%',boxSizing:'border-box'},children:[jsx('h2',{children:'SessionCrew'}),toggle(tr('settings.hideOffline'),tr('settings.offlineHelp'),settings.hideOffline,v=>save({hideOffline:v})),toggle(tr('settings.showCron'),tr('settings.cronHelp'),settings.showCron,v=>save({showCron:v})),toggle(tr('settings.showBotChat'),tr('settings.botChatHelp'),settings.showBotChat,v=>save({showBotChat:v})),toggle(tr('settings.developerMode'),tr('settings.developerHelp'),settings.developerMode,v=>save({developerMode:v})),recentCountControl,jsx(LabelSettings,{rest,scope,subscribe,description,toggle,buttonStyle:{...bulkStyle,cursor:'pointer'}},JSON.stringify([connectionId,profile,epoch,generation])),jsxs('div',{style:{padding:'12px 0'},children:[jsxs('div',{style:{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10},children:[jsxs('div',{style:{flex:'1 1 340px',minWidth:0},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.platforms')}),jsx('p',{style:description,children:tr('settings.messagingHelp')})]}),jsxs('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginLeft:'auto'},children:[jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:settings.hiddenMessagingSources.filter(s=>!messagingSources.has(s))}),children:tr('settings.showAllPlatforms')}),jsx('button',{type:'button',disabled,style:bulkStyle,onClick:()=>save({hiddenMessagingSources:[...new Set([...settings.hiddenMessagingSources,...messagingSources])]}),children:tr('settings.hideAllPlatforms')})]})]}),observed.map(platform),jsxs('details',{children:[jsx('summary',{style:{cursor:'pointer',padding:'10px 0',color:'var(--ui-text-primary)',fontSize:13},children:tr('settings.otherPlatforms')}),...other.map(platform)]})]}),jsxs('section',{style:{padding:'12px 0'},children:[jsx('div',{style:{fontSize:13,fontWeight:600,color:'var(--ui-text-primary)'},children:tr('settings.visibleProfiles')}),jsx('p',{style:description,children:tr('settings.storageHelp')}),q.isPending?jsx('p',{children:tr('settings.loadingProfiles')}):q.isError?jsx('p',{role:'alert',children:tr('settings.profileLoadFailed')}):jsx('div',{style:{display:'flex',flexWrap:'wrap',gap:8,marginTop:10},children:(q.data||[]).map(p=>{const visible=!settings.hiddenProfiles.includes(p.name);return jsx('button',{type:'button','aria-pressed':visible,disabled,onClick:()=>save({hiddenProfiles:visible?[...settings.hiddenProfiles,p.name]:settings.hiddenProfiles.filter(x=>x!==p.name)}),style:{minHeight:30,maxWidth:'100%',overflowWrap:'anywhere',padding:'5px 10px',border:'1px solid '+(visible?'var(--ui-accent)':'var(--ui-stroke-secondary)'),borderRadius:5,background:visible?'var(--ui-accent)':'var(--ui-bg-elevated)',color:visible?'var(--dt-midground-foreground, var(--ui-bg-editor))':'var(--ui-text-primary)',fontSize:12,cursor:disabled?'default':'pointer',opacity:disabled?0.55:1},children:p.name},p.name)})})]}),settings.error?jsx('p',{role:'alert',children:settings.error.translationKey?tr(settings.error.translationKey):localizeError(settings.error)}):null]})
 }
 function useRecentPrewarm({connection,profile,activation,generation,owners,ready,selectedRef,botChat=false}){
  const latest=useRef(null),wake=useRef(null)
@@ -2269,12 +2786,13 @@ function useRecentPrewarm({connection,profile,activation,generation,owners,ready
  },[connection,profile,activation,generation,selectedRef,botChat])
  React.useLayoutEffect(()=>{latest.current={owners,ready};wake.current?.()})
 }
-function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
+function Rail({storage,rest,preferences,lastQuotes,subscribe}){
  const tr=useTranslator()
  const connectionId=useValue(host.state.connectionId),profile=useValue(host.state.gatewayProfile)
  const settings=useSyncExternalStore(preferences.subscribe,preferences.get,preferences.get)
- const activityScopeNow=useActivityScope(),push=useStatusPush(subscribeStatus,activityScopeNow)
+ const activityScopeNow=useActivityScope(),push=useStatusPush(subscribe,activityScopeNow)
  const completion=useCompletion(storage,rest,activityScopeNow,settings.showCron,settings.hiddenMessagingSources,preferences,settings.showBotChat,push)
+ const marks=useSessionMarks(rest,activityScopeNow,settings,subscribe)
  const [office,clock,idleStarts,idleFences,estimateFences,oneshotFences]=useRailSnapshot(rest,connectionId,profile,activityScopeNow,push)
  const [activityMap,setActivityMap]=useState({})
  const onActivity=useCallback((name,key,activity,since,conflict=false)=>{
@@ -2336,10 +2854,10 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
   const attentionKey=JSON.stringify([connectionId,profile,activityScopeNow.generation,activityScopeNow.epoch,p.name,routes.data,protocol])
   if(v3){
    const target=targetFor(p.name),row=office.rows.get(target),now=Date.now(),skipOwnerReads=rowDecides(row,now)||office.awaitsRow(target),sample=activityMap[attentionKey]?.activity
-   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target),push?PUSH_EVIDENCE_TTL:STATUS_TTL)
+   const projection=projectEvidence(sample,row?.evidence_version===3?row:null,projectionHistory.current.get(attentionKey),now,completion.has(target)||marks.hasUnread(target),push?PUSH_EVIDENCE_TTL:STATUS_TTL)
    nextProjections.set(attentionKey,projection)
    const statusReason=projection.status==='unknown'?office.reason??office.invalidOwners.get(target)??(row?'backendUnknown':'missing'):projection.status==='online_unobserved'?'onlineUnobserved':null
-   return {...p,index,target,attentionKey,...projection,projection,skipOwnerReads,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[])}
+   return {...p,index,target,attentionKey,...projection,projection,skipOwnerReads,statusReason,idleKind:projection.idleSince?'observedSessionIdle':null,unreadSince:completion.unreadSince(target,[]),markedUnread:projection.unread&&!completion.has(target)}
   }
   const row=office.rows.get(p.name),base=railStatus(row)
   const evidence=activityMap[attentionKey],activity=evidence?.activity,waiting=activity?.waiting===true,background=activity?.background||[],working=activity?.working===true
@@ -2367,7 +2885,8 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
   const idleKind=observedSince&&confirmedSince===observedSince?'observedIdle':backendSince&&row?.historicalIdle?'historicalIdle':estimateSince?'lastActivityElapsed':null
   const completionSince=settings.developerMode&&canShowIdle&&!idleSince&&!evidence?.conflict&&!activity?.unmatchedBackground&&(!activityScopeNow.gateway||activityScopeNow.gateway==='open')?completion.unreadSince(p.name,background):null
   const unreadSince=validIdleStart(completionSince,now)&&completionSince*1000>(estimateFences.get(p.name)||0)?completionSince:null
-  return {...p,index,attentionKey,status,statusReason,waiting,unread:completion.has(p.name,background),idleAllowed,idleSince,idleKind,unreadSince}
+  const completed=completion.has(p.name,background),unread=completed||marks.hasUnread(targetFor(p.name))
+  return {...p,index,attentionKey,status,statusReason,waiting,unread,markedUnread:unread&&!completed,idleAllowed,idleSince,idleKind,unreadSince}
  }).filter(p=>profileVisible(p,settings)).sort((a,b)=>{
   const order=p=>{
    if(p.status==='online_unobserved'&&(p.waiting||p.unread||p.idleSince)||p.status==='unknown'&&p.waiting)return statusOrder.idle
@@ -2421,12 +2940,12 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
   }}
   const preserveFocus=e=>{const next=selectedRef.current;if(next&&(next.key!==selectionKey||selectionEpoch.current!==epoch))e.preventDefault()}
   return jsx(RailItem,{working:p.status==='working',selected:active,clock,identity:JSON.stringify([connectionId,p.name]),children:jsx(GuardedPopover,{active,compact,isLaunching,onOpenChange:open=>{if(statusDialog.current||!open&&(dialogActive.current||rowLayer.current?.target.owner.name===p.name))return;if(open)select(selectionKey);else if(isCurrent())select(null)},children:(avatarRef,contentRef,onCloseAutoFocus,parentContentRef)=>[
-   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,skipOwnerReads:p.skipOwnerReads,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread,activityDetail,metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
-   compact?jsx(PopoverContent,{ref:contentRef,variant:'menu','aria-label':name,'data-avatar-context':true,onCloseAutoFocus:preserveFocus,side:'right',align:'center',style:{width:'max-content',minWidth:'9rem',maxWidth:'calc(100vw - 24px)'},children:jsx(Recent,{owner,phase,completion,settings,menu:{owner:{name:p.name,connectionId},quickOpens:quick?quickOpens.current:null,isCurrent:()=>!!parentContentRef.current&&recentIsCurrent(),getLiveOwner,getSettings:preferences.get},onOpened:()=>{if(recentIsCurrent())select(null)}},selected.mode)},'menu'):
+   jsx(ProfileAvatar,{owner,ownerName:p.name,rest,attentionKey:p.attentionKey,idleAllowed:p.idleAllowed,onActivity,avatar:p.avatar,name,color:statusColor[p.status],avatarRef,developerMode:settings.developerMode,offline:p.status==='offline',clock,status:p.status,elapsedHint:p.idleKind,unreadSince:p.unreadSince,idleMinutes:settings.developerMode&&p.idleSince?elapsedMinutes(clock,p.idleSince):null,unread:p.unread,markedUnread:p.markedUnread,runningCount:v3?p.runningCount:activity?.observed_active_count,childMetadata:metadata,childCount:v3?p.childCount:metadata===undefined?activity?.observed_child_count:metadata?.presentation_count,childRunning:metadata!==undefined||activity&&Object.hasOwn(activity,'observed_child_count')?null:activity?.observed_child_active,projection:p.projection,protocol,skipOwnerReads:p.skipOwnerReads,triggerProps:{...avatarActions,'data-selected':active,'data-low':['idle','online_unobserved','offline','unknown'].includes(p.status),'data-state-name':p.status,'aria-label':tr('status.profileAria',name,tr({working:'status.working',waiting:'status.waiting',idle:'status.idle',online_unobserved:'status.onlineUnobserved',offline:'status.offline',unknown:'status.unknown'}[p.status]),p.unread&&!p.markedUnread,[p.markedUnread?tr('session.unread'):'',activityDetail].filter(Boolean).join(' · '),metadataLabel),'aria-description':statusDetails.join(' · ')||undefined,title:[activityDetail,metadataLabel,...statusDetails].filter(Boolean).join(' · ')||undefined}}),
+   compact?jsx(PopoverContent,{ref:contentRef,variant:'menu','aria-label':name,'data-avatar-context':true,onCloseAutoFocus:preserveFocus,side:'right',align:'center',style:{width:'max-content',minWidth:'9rem',maxWidth:'calc(100vw - 24px)'},children:jsx(Recent,{owner,phase,completion,marks,settings,menu:{owner:{name:p.name,connectionId},quickOpens:quick?quickOpens.current:null,isCurrent:()=>!!parentContentRef.current&&recentIsCurrent(),getLiveOwner,getSettings:preferences.get},onOpened:()=>{if(recentIsCurrent())select(null)}},selected.mode)},'menu'):
    jsxs(PopoverContent,{ref:contentRef,onFocusOutside:e=>{if(isLaunching())e.preventDefault()},onInteractOutside:e=>{if(dialogActive.current||statusDialog.current||rowLayer.current)e.preventDefault()},onCloseAutoFocus:e=>{onCloseAutoFocus(e);preserveFocus(e)},side:'right',align:'center',collisionPadding:0,style:{...s.bubble,boxSizing:'border-box',position:'relative',padding:'min(16px, 5vh) 16px',maxHeight:projectOwner===selectionKey?primaryWithProjectsHeight:primaryViewportHeight},children:[
     jsxs('div',{style:{display:'flex',gap:11,alignItems:'flex-start',minWidth:0,flexShrink:0},children:[jsx(p.avatar?'img':'span',{'data-panel-avatar':true,style:{...s.avatar,boxSizing:'border-box',flex:'none',borderColor:statusColor[p.status]},...(p.avatar?{src:p.avatar,alt:''}:{children:name.slice(0,1).toUpperCase()})}),jsxs('div',{style:{minWidth:0,flex:'1 1 auto'},children:[jsx('strong',{style:{display:'block',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',minWidth:0,marginRight:14,fontSize:14,lineHeight:'20px'},children:name}),jsx(ClockedStatusQuote,{storage,ownerKey:'status:'+JSON.stringify([connectionId,p.name]),status:p.status,statusDialog,lastQuotes},JSON.stringify([epoch,activityScopeNow.generation,activation]))]})]}),
     jsx('button',{type:'button','aria-label':tr('common.closePanel'),onClick:()=>select(null),style:{...s.button,position:'absolute',top:5,right:5,width:22,height:22,display:'grid',placeItems:'center',border:0,fontSize:20,lineHeight:1,padding:0},children:'×'}),
-    active?jsx(Recent,{owner,phase,completion,projection:p.projection,protocol,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
+    active?jsx(Recent,{owner,phase,completion,marks,panel:{isCurrent,getLiveOwner,rowLayer,dialogActive},projection:p.projection,protocol,settings,retryRoutes:()=>setRouteGeneration(n=>n+1),onOpened:()=>{if(isCurrent())select(null)}},JSON.stringify([connectionId,p.name])):null,
     active?jsx(Launchers,{parentContentRef,owner,ownerName:name,isCurrent,getLiveOwner,isLaunching,beginLaunch,onDismiss:()=>{if(owner&&getLiveOwner(launchDestination(owner)))select(null)},createdProjects,unknownProjects,dialogActive,statusDialog,rowLayer,rowChanges,refreshRowChanges,projectOpen:projectOwner===selectionKey,setProjectOpen:open=>setProjectOwner(open?selectionKey:null),onOpened:()=>{if(isCurrent())select(null)},pending},'launch:'+JSON.stringify([connectionId,p.name,owner?.route])):null
    ]},'panel')]})},p.name)
  })]}),completionError?jsx(profile&&rest?'button':'span',{'data-completion-error':true,title:completionError,'aria-label':completionError,...(profile&&rest?{onClick:completion.retry}:{}),style:{...s.button,border:0,alignSelf:'flex-end',flexShrink:0,margin:'8px 4px 4px 0',fontSize:12,padding:'1px 3px'},children:'⚠️'}):null]})})
@@ -2434,15 +2953,16 @@ function Rail({storage,rest,preferences,lastQuotes,subscribeStatus}){
 export default {id:'sessioncrew',name:'SessionCrew',defaultEnabled:true,register(ctx){
  pluginI18n=typeof ctx.i18n?.register==='function'&&typeof ctx.i18n?.t==='function'?ctx.i18n:null;pluginI18n?.register(messages)
  const rest=typeof ctx.rest==='function'?(path,opts)=>ctx.rest(path,opts):null
- const subscribeStatus=typeof ctx.onEvent==='function'?ctx.onEvent.bind(ctx):typeof host.onEvent==='function'?host.onEvent.bind(host):null
+ const subscribe=typeof ctx.onEvent==='function'?ctx.onEvent.bind(ctx):typeof host.onEvent==='function'?host.onEvent.bind(host):null
  const preferences=createPreferences(ctx.storage),lastQuotes=new Map()
- ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences})})})
+ ctx.registerSettingsPage?.({id:'settings',title:'SessionCrew',icon:'account',render:()=>jsx(LocalizedRoot,{children:jsx(Settings,{preferences,rest,subscribe})})})
+ if(rest&&sdk.COMPOSER_AREAS?.top&&typeof sdk.useComposerSession==='function'&&composerLabelParts.every(k=>sdk[k]))ctx.register({id:'composer-label',area:sdk.COMPOSER_AREAS.top,render:()=>jsx(LocalizedRoot,{children:jsx(ComposerLabel,{rest,subscribe})})})
  // ⌘B folds everything left of the main column, and only placement 'main' is exempt; but 'main' also accepts
  // dragged sessions. So the rail is 'main' only while the native list is off screen, and 'left' otherwise.
  // As a lone main pane it would gain a tab strip and answer ⌘W (which disables the plugin): veto both.
  // `order` keeps the workspace first (the host anchors adoption on the first main pane), and one `render`
  // reference keeps the rail mounted across re-registration.
- const renderRail=()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribeStatus})})})
+ const renderRail=()=>jsx(LocalizedRoot,{children:jsx(DialogRestContext.Provider,{value:rest,children:jsx(Rail,{storage:ctx.storage,rest,preferences,lastQuotes,subscribe})})})
  const registerRail=placement=>ctx.register({id:'rail',area:'panes',title:'SessionCrew',order:1000,data:{placement,headerVeto:true,uncloseable:true,dock:{pane:'workspace',pos:'left'},width:railWidth,minWidth:railWidth,maxWidth:railWidth},render:renderRail})
  const nativeList=typeof host.paneVisibility==='function'?host.paneVisibility('sessions'):null
  registerRail(nativeList?.get()?'left':'main')

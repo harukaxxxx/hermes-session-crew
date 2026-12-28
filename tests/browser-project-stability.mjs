@@ -92,7 +92,7 @@ try {
    assert.ok(await list.evaluate(e=>e.scrollTop>0),'dragging the thumb still scrolls the recent list')
    await page.mouse.move(x,y+50);await page.mouse.wheel(0,-1200)
    await page.waitForFunction(()=>document.querySelector('[data-recent-list]').scrollTop===0)
-   await page.mouse.click(recent.chevronRight+1,before.row[1]+before.row[3]/2)
+   await page.mouse.click(recent.rowEnd,before.row[1]+before.row[3]/2)
    await page.waitForFunction(()=>window.openCalls?.[0]?.[0]==='id0')
   }
   await page.close()
@@ -103,7 +103,7 @@ try {
 function recentGeometry(main){
  return main.evaluate(e=>{
   const list=e.querySelector('[data-recent-list]'),rows=[...list.querySelectorAll('[data-recent-row]')],row=rows[0]
-  const title=row.querySelector('strong'),label=title.nextElementSibling,chevron=row.lastElementChild
+  const title=row.querySelector('strong'),label=title.nextElementSibling,trigger=row.parentElement.querySelector('[data-session-menu]'),chevron=trigger.querySelector('.codicon-kebab-vertical')
   const r=row.getBoundingClientRect(),g=chevron.getBoundingClientRect(),t=title.getBoundingClientRect(),l=list.getBoundingClientRect()
   const cue=e.querySelector('[data-recent-scroll-cue]'),thumb=e.querySelector('[data-recent-scroll-thumb]')
   const track=cue?.getBoundingClientRect(),handle=thumb?.getBoundingClientRect()
@@ -111,7 +111,8 @@ function recentGeometry(main){
   return {center:(g.left+g.right)/2,inset:r.right-(g.left+g.right)/2,chevronRight:g.right,glyphRight:glyph.getBoundingClientRect().right,cueLeft:track?.left??null,thumbLeft:handle?.left??null,
    thumbHittable:!!handle&&document.elementFromPoint((handle.left+handle.right)/2,(handle.top+handle.bottom)/2)===thumb,
    height:r.height,titleLeft:t.left-r.left,fullWidthRows:rows.every(x=>{const b=x.getBoundingClientRect();return b.right===l.right&&b.left===r.left&&b.height===r.height}),
-   rowHittable:row.contains(document.elementFromPoint(g.right+1,(r.top+r.bottom)/2)),
+   rowEnd:trigger.getBoundingClientRect().left-1,
+   rowHittable:row.contains(document.elementFromPoint(trigger.getBoundingClientRect().left-1,(r.top+r.bottom)/2)),
    labelGap:label.getBoundingClientRect().top-t.bottom,
    ellipsized:[title,label].every(x=>getComputedStyle(x).textOverflow==='ellipsis'&&x.scrollWidth>x.clientWidth),horizontalOverflow:list.scrollWidth>list.clientWidth}
  })

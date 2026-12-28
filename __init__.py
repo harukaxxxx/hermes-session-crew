@@ -13,13 +13,16 @@ from hermes_cli.plugin_session import in_delegated_child
 from plugins.plugin_storage import plugin_data_dir
 
 if __package__:
-    from .dashboard import status_journal as _journal
+    from .dashboard import session_marks as _marks, status as _status, status_journal as _journal
 else:
-    _spec = importlib.util.spec_from_file_location('sessioncrew_status_journal',
-        Path(__file__).with_name('dashboard') / 'status_journal.py')
-    assert _spec is not None and _spec.loader is not None
-    _journal = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_journal)
+    def _load(name):
+        spec = importlib.util.spec_from_file_location(f'sessioncrew_{name}',
+            Path(__file__).with_name('dashboard') / f'{name}.py')
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    _marks, _status, _journal = map(_load, ('session_marks', 'status', 'status_journal'))
 
 Event, MAX_INT, good_id = _journal.Event, _journal.MAX_INT, _journal.good_id
 journal_dir, native_fingerprint = _journal.journal_dir, _journal.native_fingerprint
@@ -53,8 +56,9 @@ def _storage(home):
         return journal_dir(home)
 
 
-class _StatusPush:
-    def __init__(self):
+class _Push:
+    def __init__(self, event):
+        self.event = event
         self.lock = threading.Lock()
         self.running = self.pending = False
 
@@ -80,7 +84,7 @@ class _StatusPush:
             self.pending = False
         try:
             from hermes_cli.plugin_events import broadcast_plugin_event
-            broadcast_plugin_event('sessioncrew', 'status.changed', {})
+            broadcast_plugin_event('sessioncrew', self.event, {})
         except Exception:
             pass  # A lost hint is repaired by polling.
         finally:
@@ -91,15 +95,53 @@ class _StatusPush:
 
 
 # Hermes loads a separate module namespace per profile. Share only this
-# plugin's process-local coalescer; a fork gets a different slot and lock.
-def _push_status_change():
-    key = f'_sessioncrew_status_push_{os.getpid()}'
+# plugin's process-local coalescers; a fork gets different slots and locks.
+def _push(topic):
+    key = f'_sessioncrew_{topic}_push_{os.getpid()}'
     slot = sys.modules.get(key)
     if slot is None:
         candidate = ModuleType(key)
-        candidate.__dict__['push'] = _StatusPush()
+        candidate.__dict__['push'] = _Push(f'{topic}.changed')
         slot = sys.modules.setdefault(key, candidate)
     slot.__dict__['push'].schedule()
+
+
+def _push_status_change():
+    _push('status')
+
+
+def _new_conversation(home, sid):
+    """The lineage of a conversation the user just started in the app, else ``()``.
+
+    ``pre_llm_call`` alone cannot tell: Hermes names no parent there for a branch, and reports a first
+    turn again once the first message is undone and for every ``/bg`` task.
+    """
+    with _status.reader(home) as (store, _):
+        record = store.sessions.get(sid)
+        if record is None:
+            return (sid,)
+        if (not record.session_key  # A /bg task has no route of its own.
+                or record.rewind_count or record.parent_session_id != record.reset_from):
+            return ()
+        session = _status.Lookup(store).classify(sid)
+        return session.chain if session is not None and session.kind == 'normal' else ()
+
+
+def _label_new(home, sid, first, platform, parent):
+    """Label a new app conversation once; a turn never waits long for it and never fails because of it."""
+    try:
+        if (first is not True or platform != 'desktop' or parent not in (None, '') or not good_id(sid)
+                or in_delegated_child() or _active_home() != home):
+            return
+        root = get_default_hermes_root().resolve(strict=True)
+        if not _marks.has_auto(root):
+            return
+        chain = _new_conversation(home, sid)
+        name = 'default' if home == root else home.name
+        if chain and _marks.label_new(root, name, chain, time.time_ns() // 1_000_000):
+            _push('marks')
+    except Exception:
+        return
 
 
 def _observer_stamp(ctx, home):
@@ -118,7 +160,11 @@ def register(ctx):
             return
         enabled, observing = _observer_stamp(ctx, home)
         if not enabled:
+            def pre_llm_call(*, session_id=None, is_first_turn=None, platform=None, parent_session_id=None, **ignored):
+                _label_new(home, session_id, is_first_turn, platform, parent_session_id)
+
             record(home, None, time.time_ns() // 1_000_000, observing=False)
+            ctx.register_hook('pre_llm_call', pre_llm_call, hold_stream=False)
             return
         info = home.stat()
         identity = info.st_dev, info.st_ino
@@ -151,9 +197,11 @@ def register(ctx):
             # Hooks never veto or leak exception text/payloads to the host.
             return
 
-    def pre_llm_call(*, session_id=None, turn_id=None, parent_session_id=None, platform=None, **ignored):
+    def pre_llm_call(*, session_id=None, turn_id=None, parent_session_id=None, platform=None, is_first_turn=None,
+                     **ignored):
         if good_id(session_id) and good_id(turn_id) and (parent_session_id in (None, '') or good_id(parent_session_id)):
             emit('turn', (turn_id,), session_id, True, parent=parent_session_id or None)
+        _label_new(home, session_id, is_first_turn, platform, parent_session_id)
 
     def on_session_end(*, session_id=None, turn_id=None, completed=None, failed=None, interrupted=None,
                        turn_exit_reason=None, **ignored):

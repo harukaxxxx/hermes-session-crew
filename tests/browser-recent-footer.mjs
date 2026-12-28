@@ -22,8 +22,8 @@ try{
   assert.equal(await all.textContent(),'','mark all is icon-only')
   const icon=all.locator('.codicon-check-all[aria-hidden="true"]')
   assert.equal(await icon.count(),1,'uses the Desktop double-check glyph')
-  const [glyphBox,arrowBox,titleBox,rowTextBox]=await Promise.all([icon,row.locator(':scope > span:last-child'),header.getByRole('heading'),row.locator('strong')].map(el=>el.boundingBox()))
-  assert.ok(Math.abs(center(glyphBox)-center(arrowBox))<1,'glyph centers on the row chevron')
+  const [glyphBox,arrowBox,titleBox,rowTextBox]=await Promise.all([icon,page.locator('[data-session-menu]').first(),header.getByRole('heading'),row.locator('strong')].map(el=>el.boundingBox()))
+  assert.ok(Math.abs(center(glyphBox)-center(arrowBox))<1,'glyph centers on the row menu')
   assert.ok(Math.abs(center(await pencil.boundingBox())-center(glyphBox))<1,'quote pencil centers on the double-check column')
   assert.ok(Math.abs(titleBox.x-rowTextBox.x)<1,'heading aligns with the row text')
   const [panel,cross,avatar]=await Promise.all([bubble,close,bubble.locator('[data-panel-avatar]')].map(el=>el.boundingBox()))
@@ -64,5 +64,5 @@ try{
  assert.equal(await more.textContent(),'Load more')
  await checkHeader('Sessions','Mark all as read')
  await close.click();await bubble.waitFor({state:'hidden'})
- console.log('PASS localized Recent heading and double-check, aligned chevrons, centered load-more and stable bubble geometry')
+ console.log('PASS localized Recent heading and double-check, aligned row menus, centered load-more and stable bubble geometry')
 }finally{await browser.close()}
