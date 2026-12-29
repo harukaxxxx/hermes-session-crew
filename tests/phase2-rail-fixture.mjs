@@ -12,7 +12,7 @@ export const activeRow=(id,status,source='cli')=>({id,session_key:id,source,stat
 export const act=React.act
 export async function until(fn){const start=performance.now();while(performance.now()-start<3000){await act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('Timed out: '+document.body.textContent)}
 
-export async function railFixture({names=['alpha','beta'],status,completion,request,events=false,marks,sdkExtras,exports=''}){
+export async function railFixture({names=['alpha','beta'],status,completion,completionRead,request,events=false,marks,sdkExtras,exports=''}){
  const listeners=new Map()
  const onEvent=(type,fn)=>{
   if(!listeners.has(type))listeners.set(type,new Set())
@@ -20,7 +20,8 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
   return()=>listeners.get(type).delete(fn)
  }
  const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid',pretendToBeVisual:true})
- globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
+ const activateDom=()=>{globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true}
+ activateDom()
  // JSDOM has no layout; supply the rail slot's width so AvatarLayers can render shadows.
  Object.defineProperty(dom.window.HTMLElement.prototype,'clientWidth',{get:()=>80})
  // React loads before this DOM exists, so it takes its legacy input path when a field is focused.
@@ -47,12 +48,13 @@ export async function railFixture({names=['alpha','beta'],status,completion,requ
    assert.equal(opts.method,'GET');assert.equal(Object.hasOwn(opts,'body'),false)
    return structuredClone(await (path==='/status'?status():completion()))
   }
+  if(path==='/completion-read'&&completionRead)return structuredClone(await completionRead(opts))
   if(path==='/row-owners')return {owners:Object.fromEntries(opts.body.ids.map(id=>[id,'alpha'])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,'cli']))}
   if(['/session-marks','/session-labels'].includes(path)&&marks)return structuredClone(await marks(opts,path))
   throw Error('Unexpected REST call: '+path)
  },register:x=>x.area==='composer.top'?composer=x:contribution=x,registerSettingsPage:x=>settingsPage=x})
  const root=createRoot(document.getElementById('root'))
- return {host,composer,module:mod.namespace,state,epoch,routes,calls,restCalls,saved,storage,storageCalls,client,
+ return {host,composer,module:mod.namespace,state,epoch,routes,calls,restCalls,saved,storage,storageCalls,client,activateDom,
   listeners:type=>listeners.get(type)?.size??0,
   emit:(type,fields={})=>{for(const fn of [...listeners.get(type)??[]])fn({type,...fields})},
   mount:(...extra)=>act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render(),settingsPage.render(),...extra))),

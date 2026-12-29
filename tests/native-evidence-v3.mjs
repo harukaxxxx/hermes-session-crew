@@ -64,10 +64,10 @@ const phases=JSON.parse(result.stdout)
 assert.equal(phases.length,5)
 assert.ok(!result.stdout.includes('private-test-key'))
 let stage=0
-const f=await railFixture({names:['default','alpha','beta'],status:()=>phases[stage][0],completion:()=>phases[stage][1]})
+const f=await railFixture({names:['default','alpha','beta'],status:()=>phases[stage][0],completion:()=>phases[stage][1],exports:'\nexport {validateCompletionV3}'})
 const state=name=>f.avatar(name)?.dataset.stateName
 const avatar=(name,sel)=>f.avatar(name)?.closest('[data-avatar-stack]').querySelector(sel)
-const ledger=name=>f.saved['completion-snapshot-v3']?.owners.find(p=>p.profile===name)
+const ledger=name=>f.module.validateCompletionV3(phases[stage][1]).unreadLedger.entries.find(p=>p.profile===name)
 const update=async(next,focus)=>{
  stage=next
  await act(async()=>{f.state.focusedSessionOwner.set(focus?{connectionId:'conn',profile:focus}:null)})
@@ -85,6 +85,8 @@ try{
  await update(3,'beta');await until(()=>ledger('alpha')?.cursor===3&&ledger('beta')?.cursor===1&&avatar('alpha','[data-completion-badge]')&&avatar('beta','[data-completion-badge]'))
  assert.equal(avatar('alpha','[data-child-shadow]'),null);assert.equal(avatar('alpha','[data-avatar-waiting]'),null)
  assert.equal(state('alpha'),'idle');assert.equal(ledger('alpha').unread.length,1,'one-shot and failed turns cannot add dots')
+ assert.ok(ledger('alpha').unread[0].observed_at_ms>0,'real router observation timestamp survives the renderer parser')
+ assert.ok(!f.storageCalls.some(([,key])=>key==='completion-snapshot-v3'),'server ledger must not touch browser storage')
  await update(4,'default');assert.ok(avatar('alpha','[data-completion-badge]'));assert.ok(avatar('beta','[data-completion-badge]'))
  assert.ok(!f.restCalls.includes('/row-owners'))
  console.log('PASS guarded native hooks → disposable Hermes stores/FastAPI → mounted rail, named/default fleet identity, xN/hand/child transitions and completion')

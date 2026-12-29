@@ -31,6 +31,14 @@ _spec = importlib.util.spec_from_file_location('sessioncrew_session_marks', Path
 assert _spec is not None and _spec.loader is not None
 _marks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_marks)
+_spec = importlib.util.spec_from_file_location('sessioncrew_unread_completions', Path(__file__).with_name('unread_completions.py'))
+assert _spec is not None and _spec.loader is not None
+_unread = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_unread)
+_spec = importlib.util.spec_from_file_location('sessioncrew_push', Path(__file__).with_name('push.py'))
+assert _spec is not None and _spec.loader is not None
+_push_module = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_push_module)
 
 router = APIRouter()
 _PROFILE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
@@ -632,9 +640,78 @@ def status():
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
 
 
+class CompletionReadKey(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    seq: int = Field(strict=True, ge=1, le=_unread.MAX_SEQ)
+    hash: StrictStr = Field(min_length=1, max_length=256)
+
+    @field_validator('hash')
+    @classmethod
+    def wire_id(cls, value):
+        if not _unread.wire_id(value):
+            raise ValueError('invalid completion hash')
+        return value
+
+
+class CompletionReadRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    profile: StrictStr = Field(pattern=_PROFILE.pattern)
+    dataset: StrictStr = Field(min_length=1, max_length=256)
+    gap: int = Field(strict=True, ge=0, le=_unread.MAX_SEQ)
+    events: list[CompletionReadKey] = Field(min_length=1, max_length=_unread.MAX_EVENTS)
+
+    @field_validator('dataset')
+    @classmethod
+    def wire_id(cls, value):
+        if not _unread.wire_id(value):
+            raise ValueError('invalid completion dataset')
+        return value
+
+
+def _notify_completion_read():
+    # Under hermes serve this shares the hook's in-process status coalescer.
+    # Hosted plugin APIs have no global-event forwarder; polling is the fallback.
+    _push_module._push('status')
+
+
+@router.post('/completion-read')
+def completion_read(request: CompletionReadRequest):
+    try:
+        source_id, homes = _authorized_inventory()
+        home = dict(homes).get(request.profile)
+        if home is None:
+            raise HTTPException(status_code=404, detail='profile not found')
+        keys = {(event.seq, event.hash) for event in request.events}
+        if sum(len(turn) + 32 for _, turn in keys) > _unread.MAX_CHARS:
+            raise HTTPException(status_code=422, detail='completion read exceeds limit')
+        with _unread.edit(_status.journal, homes[0][1], create=False) as db:
+            now = time.time_ns() // 1_000_000
+            sample = _status.completion_row(request.profile, home, now, MAX_ROWS)
+            result = _unread.acknowledge(db, request.profile, request.dataset, request.gap, keys, now, sample)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='completion ledger unavailable') from exc
+    if result['removed']:
+        _notify_completion_read()
+    return {'version': 1, 'source_id': source_id, 'server_epoch': SERVER_EPOCH, **result}
+
+
 @router.get('/completion-snapshot')
 def snapshot():
     try:
-        return _completion_snapshot(*_authorized_inventory(), MAX_ROWS)
+        source_id, homes = _authorized_inventory()
     except OSError as exc:
         raise HTTPException(status_code=503, detail='profile inventory unavailable') from exc
+    data = None
+    try:
+        # Sample inside the same writer transaction as POST. In particular an
+        # older dataset snapshot must not overwrite a newer dataset's ledger.
+        with _unread.edit(_status.journal, homes[0][1]) as db:
+            data = _completion_snapshot(source_id, homes, MAX_ROWS)
+            ledger = _unread.reconcile(db, data['profiles'], time.time_ns() // 1_000_000)
+    except Exception:
+        if data is None:
+            data = _completion_snapshot(source_id, homes, MAX_ROWS)
+        ledger = {'status': 'unavailable'}
+    return {**data, 'unread_ledger': {'version': 1, **ledger}}

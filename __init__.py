@@ -2,10 +2,7 @@
 import importlib.util
 import os
 from pathlib import Path
-import sys
-import threading
 import time
-from types import ModuleType
 import uuid
 
 from hermes_constants import PROFILE_ID_RE, get_default_hermes_root, get_hermes_home, named_profile_is_live
@@ -13,7 +10,7 @@ from hermes_cli.plugin_session import in_delegated_child
 from plugins.plugin_storage import plugin_data_dir
 
 if __package__:
-    from .dashboard import session_marks as _marks, status as _status, status_journal as _journal
+    from .dashboard import session_marks as _marks, status as _status, status_journal as _journal, push as _push_module
 else:
     def _load(name):
         spec = importlib.util.spec_from_file_location(f'sessioncrew_{name}',
@@ -22,7 +19,9 @@ else:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    _marks, _status, _journal = map(_load, ('session_marks', 'status', 'status_journal'))
+    _marks, _status, _journal, _push_module = map(_load, ('session_marks', 'status', 'status_journal', 'push'))
+
+_push = _push_module._push
 
 Event, MAX_INT, good_id = _journal.Event, _journal.MAX_INT, _journal.good_id
 journal_dir, native_fingerprint = _journal.journal_dir, _journal.native_fingerprint
@@ -54,56 +53,6 @@ def _storage(home):
         if plugin_data_dir('sessioncrew').resolve(strict=True) != directory:
             raise OSError('status storage owner mismatch')
         return journal_dir(home)
-
-
-class _Push:
-    def __init__(self, event):
-        self.event = event
-        self.lock = threading.Lock()
-        self.running = self.pending = False
-
-    def schedule(self):
-        with self.lock:
-            self.pending = True
-            if self.running:
-                return
-            self.running = True
-        self._arm()
-
-    def _arm(self):
-        try:
-            timer = threading.Timer(.25, self._send)
-            timer.daemon = True
-            timer.start()
-        except Exception:
-            with self.lock:
-                self.running = False
-
-    def _send(self):
-        with self.lock:
-            self.pending = False
-        try:
-            from hermes_cli.plugin_events import broadcast_plugin_event
-            broadcast_plugin_event('sessioncrew', self.event, {})
-        except Exception:
-            pass  # A lost hint is repaired by polling.
-        finally:
-            with self.lock:
-                again = self.running = self.pending
-            if again:
-                self._arm()
-
-
-# Hermes loads a separate module namespace per profile. Share only this
-# plugin's process-local coalescers; a fork gets different slots and locks.
-def _push(topic):
-    key = f'_sessioncrew_{topic}_push_{os.getpid()}'
-    slot = sys.modules.get(key)
-    if slot is None:
-        candidate = ModuleType(key)
-        candidate.__dict__['push'] = _Push(f'{topic}.changed')
-        slot = sys.modules.setdefault(key, candidate)
-    slot.__dict__['push'].schedule()
 
 
 def _push_status_change():

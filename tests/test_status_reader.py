@@ -181,7 +181,8 @@ def test_get_contract_projection_and_payload_minimization(fleet, caplog):
     assert sample['beta']['dataset_id'] is None and not sample['beta']['turns']
     ctx.end('same', 'turn-id')
     state = completions(fleet)
-    assert set(state) == {'version', 'source_id', 'server_epoch', 'profiles'} and state['version'] == 3
+    assert set(state) == {'version', 'source_id', 'server_epoch', 'profiles', 'unread_ledger'} and state['version'] == 3
+    assert state['unread_ledger']['version'] == 1 and state['unread_ledger']['status'] == 'ok'
     assert (state['source_id'], state['server_epoch']) == (row['source_id'], row['server_epoch'])
     alpha = next(p for p in state['profiles'] if p['profile'] == 'alpha')
     assert set(alpha) == {'profile', 'status', 'dataset_id', 'gap_epoch', 'pruned_through', 'high_water', 'rows'}
@@ -371,7 +372,7 @@ def test_status_push_only_after_commit_and_coalesces_across_observers(fleet, mon
         observed.extend(profile for profile in ('alpha', 'beta') if snapshot[profile]['turns'])
         raise OSError('transport unavailable')
 
-    monkeypatch.setattr(fleet.observer.threading, 'Timer', Timer)
+    monkeypatch.setattr(fleet.observer._push_module.threading, 'Timer', Timer)
     monkeypatch.setattr(plugin_events, 'broadcast_plugin_event', broadcast)
     a = activated(fleet)
     a.turn('same', 'first')

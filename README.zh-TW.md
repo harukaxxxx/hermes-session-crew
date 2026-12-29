@@ -39,7 +39,8 @@ SessionCrew 包含 Desktop 介面與自己的 Python backend，兩者都需要�
 
 - backend 會依已授權的 profile 讀取 Hermes 資料根中的 profile 設定、狀態與工作階段中繼資料，以顯示名稱、狀態和完成提醒。完成快照不讀取對話訊息內容；對話與專案清單則透過 Hermes 的介面取得。最近工作階段使用原生 picker 中繼資料的活動時間排序；該介面也可能回傳預覽與最後回覆，SessionCrew 不顯示、不寫入查詢快取，也不轉送這些文字。
 - 資料夾選擇器從 gateway 的 Hermes 資料根開始，但可以瀏覽該程序有權存取的其他絕對路徑，並在可寫入位置建立資料夾。它會揭露資料夾名稱，不是限定於 Hermes 根目錄的沙箱；不讀取檔案內容、不跟隨 symbolic link。目前僅實作 POSIX 路徑。
-- 顯示設定、短句與完成提醒紀錄保存在目前 client 的插件儲存空間，不會自動跨裝置同步。連線切換或重新載入後會重新建立完成觀察基準，不回補中斷期間的完成。
+- 顯示設定與短句保留在各 client。使用新版 backend 時，連到同一個 gateway 的 client 會同步完成未讀紅點與已讀狀態；不同 gateway 各有自己的帳本。舊版 backend 仍使用 client 本機的完成提醒紀錄。
+- Gateway 將各 profile 的完成游標、缺口識別資訊、未讀事件的序號與雜湊、工作階段與群組 ID、來源、類別、觀察時間和最後清除時間，存在 Hermes 根目錄下的 `plugin-data/sessioncrew/unread-completions-v1.sqlite3`。不含訊息內文，也不影響手動標記未讀。每個 profile 從第一次取得可用快照的當下起算，不帶入舊紅點。已觀察到的未讀可保留超過 24 小時；如果超過 24 小時沒有任何 client 開啟，未被觀察到的完成可能漏掉。資料集重建或日誌失去連續性時，該 profile 的提醒可能重設。帳本上限為 5,000 筆事件及 500,000 個 JSON 字元；新批次放不下時會顯示涵蓋不完整，保留舊清單，直到騰出空間或日誌失去連續性。
 - 標籤清單，以及所有 profile 的對話標籤與手動未讀標記，集中存放在 gateway 主機上 Hermes 資料根的 `plugin-data/sessioncrew/session-marks-v1.sqlite3`，連到同一個 gateway 的裝置都會看到相同內容。每筆只記錄 profile 名稱、session ID、標籤、未讀標記與更新時間。移除標籤時，會同時從所有使用它的工作階段取消。為了自動加上標籤，即使狀態觀察關閉，agent 端插件仍會註冊 `pre_llm_call` hook；它只在 App 對話的第一個回合讀取標籤設定與該工作階段的中繼資料，不使用訊息內容。檔案最多保存 2,000 筆，會保留到你清除為止；工作階段刪除後，下次在同一個 profile 儲存標記時會移除它的紀錄。儲存標記時，backend 會以唯讀方式在已發現 profile 的資料庫中查找該 session ID。
 - 重新命名、釘選與分支透過 Hermes 的 `session.mutate` gateway 方法直接修改工作階段；標記為已讀或未讀時，也會同步更新 Hermes 自己的未讀狀態。分支請求沒有收到回覆時，SessionCrew 不會重送，因為分支可能已經建立。
 - 刪除也使用同一個方法，且無法復原：Hermes 會一併移除該工作階段的訊息、較早的壓縮段落與子代理紀錄。工作階段仍在執行或有排隊中的工作時，Hermes 會拒絕刪除。刪除的若是目前開著的工作階段，SessionCrew 會改開該 profile 最近的工作階段；沒有其他工作階段時則開新對話。

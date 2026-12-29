@@ -299,9 +299,9 @@ def test_the_push_is_its_own_coalesced_event(fleet, monkeypatch):
 
         def start(self):
             pass
-    monkeypatch.setattr(fleet.observer.threading, 'Timer', Timer)
+    monkeypatch.setattr(fleet.observer._push_module.threading, 'Timer', Timer)
     monkeypatch.setattr(plugin_events, 'broadcast_plugin_event', lambda *args: events.append(args))
-    marks, status = fleet.observer._Push('marks.changed'), fleet.observer._Push('status.changed')
+    marks, status = fleet.observer._push_module._Push('marks.changed'), fleet.observer._push_module._Push('status.changed')
     for push in (marks, marks, status):
         push.schedule()
     assert len(timers) == 2
@@ -316,7 +316,7 @@ def test_marks_and_status_use_separate_process_slots(fleet, monkeypatch):
         monkeypatch.setitem(sys.modules, slot, None)
         monkeypatch.delitem(sys.modules, slot)
     scheduled = []
-    monkeypatch.setattr(fleet.observer._Push, 'schedule', lambda self: scheduled.append((self.event, id(self))))
+    monkeypatch.setattr(fleet.observer._push_module._Push, 'schedule', lambda self: scheduled.append((self.event, id(self))))
     for topic in ('marks', 'status', 'marks'):
         fleet.send(topic)
     assert [event for event, _ in scheduled] == ['marks.changed', 'status.changed', 'marks.changed']

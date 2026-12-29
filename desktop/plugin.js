@@ -2290,12 +2290,30 @@ function validateCompletionV3(data){
   }
   return {profile:p.profile,status:p.status,dataset:p.dataset_id,gap:p.gap_epoch,pruned:p.pruned_through,high:p.high_water,events}
  })
- return {version:3,source_id:data.source_id,server_epoch:data.server_epoch,profiles}
+ return {version:3,source_id:data.source_id,server_epoch:data.server_epoch,profiles,
+  ...(Object.hasOwn(data,'unread_ledger')?{unreadLedger:parseUnreadLedger(data.unread_ledger,profiles)}:{})}
+}
+function validUnreadEntry(entry){
+ try{
+  if(!sequence(entry?.cleared_at_ms)&&entry?.cleared_at_ms!==null||!sequence(entry?.rebuilt_at_ms)&&entry?.rebuilt_at_ms!==null||entry.unread?.length>5000)return false
+  checkV3Ledger({version:3,owners:[{...entry,connection:'gateway',source:'gateway'}]},false)
+  return entry.unread.every(e=>sequence(e.observed_at_ms))
+ }catch{return false}
+}
+function parseUnreadLedger(ledger,profiles){
+ const unavailable={status:'unavailable'}
+ if(ledger?.version!==1||ledger.status!=='ok'||!wireId(ledger.ledger_id)||!sequence(ledger.revision)||typeof ledger.capacity!=='boolean'||!Array.isArray(ledger.entries)||ledger.entries.length>profiles.length)return unavailable
+ const names=new Set(profiles.map(p=>p.profile));let count=0
+ for(const entry of ledger.entries){
+  if(!names.delete(entry?.profile)||!['ok','partial','capacity'].includes(entry.status)||!validUnreadEntry(entry))return unavailable
+  count+=entry.unread.length
+ }
+ return count<=5000&&JSON.stringify(ledger).length<=520000?ledger:unavailable
 }
 const completionOwnerKey=(connection,source,profile)=>JSON.stringify([connection,source,profile])
 const completionKey=(entry,event)=>JSON.stringify([entry.dataset,event.seq,event.hash])
 class CompletionCapacityError extends Error{}
-function checkV3Ledger(value){
+function checkV3Ledger(value,checkSize=true){
  if(value?.version!==3||!Array.isArray(value.owners))throw Error('invalid v3 completion ledger')
  if(value.owners.length>1000)throw new CompletionCapacityError()
  const owners=new Set();let count=0
@@ -2309,7 +2327,7 @@ function checkV3Ledger(value){
    seq=e.seq
   }
  }
- if(count>5000||JSON.stringify(value).length>500000)throw new CompletionCapacityError()
+ if(count>5000||checkSize&&JSON.stringify(value).length>500000)throw new CompletionCapacityError()
  return value
 }
 async function writeV3Ledger(storage,state,value,check){
@@ -2328,10 +2346,96 @@ async function writeV3Ledger(storage,state,value,check){
  state.ledger=value
  return true
 }
+function useSharedCompletion(rest,connection,scope,sameScope,q,queryClient,queryKey,focus,showCron,showBotChat,hiddenMessagingSources){
+ const t=useTranslator(),[,render]=useState(0),ref=useRef(null),latest=useRef(null),mounted=useRef(false)
+ if(ref.current?.scope!==scope)ref.current={scope,entries:new Map(),pending:new Set(),revision:-1}
+ const state=ref.current,data=q.data?.version===3&&q.data.unreadLedger?q.data:null
+ latest.current=data
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
+ const alive=()=>{
+  const active=queryClient?.getQueryData?.(queryKey)??latest.current
+  return mounted.current&&ref.current===state&&sameScope()&&!!active?.unreadLedger&&active.source_id===data?.source_id&&active.server_epoch===data?.server_epoch
+ }
+ const ledger=data?.unreadLedger
+ useEffect(()=>{
+  if(!data||q.isError||!alive()||queryClient?.getQueryData&&queryClient.getQueryData(queryKey)!==data)return
+  if(ledger.status==='ok'){
+   if(state.id!==ledger.ledger_id||state.source!==data.source_id||state.epoch!==data.server_epoch){
+    state.entries.clear();state.pending.clear();state.revision=-1
+   }
+   if(ledger.revision<state.revision)return
+   const rows=new Map(ledger.entries.map(entry=>[entry.profile,{entry,revision:ledger.revision}]))
+   for(const [profile,row] of state.entries)if(row.revision>ledger.revision)rows.set(profile,row)
+   state.entries=rows;state.id=ledger.ledger_id;state.source=data.source_id;state.epoch=data.server_epoch
+   state.revision=ledger.revision;state.failed=false
+  }
+  render(n=>n+1)
+ },[data,q.dataUpdatedAt,q.isError,state])
+ const usable=!!data&&state.source===data.source_id&&state.epoch===data.server_epoch
+ const entryFor=profile=>usable?state.entries.get(profile)?.entry:null
+ const ownerTarget=(owner,routes=data?.routes)=>{
+  if(owner?.connectionId!==connection)return null
+  try{
+   const route=routeFor(owner.route?.profile??owner.profile??owner.name,connection,routes)
+   return canonicalActivityRoute({route,connectionId:connection},routes)&&(!owner.route||owner.route.targetProfile===route.targetProfile)?route.targetProfile:null
+  }catch{return null}
+ }
+ const matches=(e,id)=>e.sid===id||e.group===id
+ const identity=(entry,e)=>JSON.stringify([entry.profile,entry.gap,completionKey(entry,e)])
+ const pending=(entry,e)=>[...state.pending].some(job=>job.keys.has(identity(entry,e)))
+ const target=ownerTarget(focus.currentOwner),focusedId=focus.currentId
+ const rows=(profile,id,display=false)=>{
+  const entry=entryFor(profile)
+  return entry?.unread.filter(e=>(!id||matches(e,id))&&!pending(entry,e)&&(!display||(
+   !(profile===target&&matches(e,focusedId))&&(showBotChat||e.kind!=='bot_chat')&&(showCron||e.source!=='cron')&&sourceVisible(e.source,hiddenMessagingSources))))??[]
+ }
+ const ack=async(profile,events,selected,routeCheck)=>{
+  const entry=entryFor(profile)
+  if(!entry||!events.length||!alive()||!selected())return
+  const ledgerId=state.id,job={keys:new Set(events.map(e=>identity(entry,e)))}
+  state.pending.add(job);render(n=>n+1)
+  const check=()=>alive()&&state.id===ledgerId&&state.pending.has(job)
+  try{
+   const routes=await scopedInventory(connection).catch(()=>null)
+   const active=queryClient?.getQueryData?.(queryKey)??latest.current
+   const authoritative=active?.unreadLedger?.entries?.find(row=>row.profile===profile)
+   if(!check()||!selected()||!routeCheck(routes)||active?.unreadLedger?.ledger_id&&active.unreadLedger.ledger_id!==ledgerId||
+      authoritative&&(authoritative.dataset!==entry.dataset||authoritative.gap!==entry.gap))return
+   const reply=await rest('/completion-read',{method:'POST',timeoutMs:30000,body:{profile,dataset:entry.dataset,gap:entry.gap,events:events.map(({seq,hash})=>({seq,hash}))}})
+   if(!check())return
+   if(reply?.version!==1||reply.source_id!==data.source_id||reply.server_epoch!==data.server_epoch||reply.ledger_id!==ledgerId||!sequence(reply.revision)||!sequence(reply.removed)||reply.removed>events.length)throw Error('invalid completion read response')
+   const next=reply.entry
+   if(!(reply.status==='stale'&&next===null&&reply.removed===0)&&!(reply.status==='ok'&&validUnreadEntry(next)&&next.profile===profile&&next.dataset===entry.dataset&&next.gap===entry.gap))throw Error('invalid completion read entry')
+   // An older GET can land after a POST. Merge by per-profile revision so
+   // that the successful read stays applied without hiding other profiles.
+   if(reply.status==='ok'&&reply.revision>=Math.max(state.revision,state.entries.get(profile)?.revision??-1))state.entries.set(profile,{entry:next,revision:reply.revision})
+   state.failed=false
+   void q.refetch?.({cancelRefetch:false})
+  }catch{
+   if(check())state.failed=true
+  }finally{
+   if(state.pending.delete(job)&&alive())render(n=>n+1)
+  }
+ }
+ const focusedEntry=entryFor(target)
+ useEffect(()=>{
+  if(!focusedId||!focusedEntry||state.failed||ledger?.status!=='ok')return
+  void ack(target,rows(target,focusedId),()=>focusedId===focus.id?.get?.()&&ownerTarget(focus.owner?.get?.())===target,routes=>ownerTarget(focus.owner?.get?.(),routes)===target)
+ },[target,focusedId,focusedEntry,data,state])
+ return {activityFor:()=>null,childMetadataFor:()=>null,coverageReady:usable,covers:profile=>!!entryFor(profile),
+  has:profile=>rows(profile,null,true).length>0,
+  watermark:(owner,id)=>{const profile=ownerTarget(owner),entry=entryFor(profile);return rows(profile,id,true).map(e=>completionKey(entry,e))},
+  ack:async()=>{},
+  ackAll:(owner,selected=()=>true)=>{const profile=ownerTarget(owner);return ack(profile,rows(profile),selected,routes=>ownerTarget(owner,routes)===profile)},
+  ackSession:(owner,id)=>{const profile=ownerTarget(owner);return ack(profile,rows(profile,id),()=>true,routes=>ownerTarget(owner,routes)===profile)},
+  unreadSince:profile=>Math.max(0,...rows(profile,null,true).map(e=>e.observed_at_ms))/1000||null,
+  clearedAt:profile=>{const cleared=entryFor(profile)?.cleared_at_ms;return cleared==null?undefined:cleared/1000},
+  error:state.failed||ledger?.status==='unavailable'?t('completion.saveFailed'):q.isError?t('completion.unavailable'):ledger?.capacity?t('completion.partial'):[...state.entries.values()].some(r=>r.entry?.rebuilt_at_ms!=null)?t('completion.rebuilt'):(data?.profiles.some(p=>p.status==='unavailable'||p.status==='partial')||ledger?.entries?.some(e=>e.status==='partial'))?t('completion.partial'):null}
+}
 function useCompletionV3(storage,connection,scope,sameScope,q,queryClient,queryKey,focus,showCron,showBotChat,hiddenMessagingSources){
  const t=useTranslator(),[,render]=useState(0),ref=useRef(null)
  if(ref.current?.scope!==scope)ref.current={scope,ledger:null,source:null,epoch:null,failed:false,partial:false,gap:false,observed:new Map(),cleared:new Map()}
- const state=ref.current,data=q.data?.version===3?q.data:null,latest=useRef(null)
+ const state=ref.current,data=q.data?.version===3&&!q.data.unreadLedger?q.data:null,latest=useRef(null)
  latest.current=data
  const current=()=>ref.current===state&&sameScope()
  const alive=()=>current()&&latest.current!==null&&(!queryClient?.getQueryData||queryClient.getQueryData(queryKey)?.version===3)
@@ -2504,13 +2608,13 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
  if(!ref.current||ref.current.scope!==scope)ref.current={scope,ready:false,failed:false,baseline:null,known:null,gap:false,rows:[],observed:new Map(),cleared:new Map(),queue:Promise.resolve()}
  const state=ref.current,sameScope=()=>ref.current===state&&matchesGatewayScope(connection,profile,activation,scopeGeneration)
  const snapshotKey=['sessioncrew','completion-snapshot',connection,profile,activation,generation,scopeGeneration,3]
- const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,staleTime:push?60000:0,refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchInterval:push?60000:15000,queryFn:async({signal}={})=>{
+ const q=useQuery({queryKey:snapshotKey,enabled:!!profile&&typeof rest==='function',retry:count=>count<2&&sameScope(),retryDelay:attempt=>1000*2**attempt,staleTime:push?60000:0,refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchInterval:state.shared?30000:push?60000:15000,queryFn:async({signal}={})=>{
   const data=await readFleet(rest,'/completion-snapshot',30000,connection,()=>!signal?.aborted&&sameScope(),data=>data?.version===3,state.protocol===2,(data,routes)=>{
    const snapshot=validateCompletionV3(data)
    acceptFleetSource(connection,snapshot.source_id)
    return {...snapshot,routes}
   })
-  state.protocol=data?.version
+  state.protocol=data?.version;state.shared=!!data?.unreadLedger
   return data?.version===3?data:validateSnapshot(data)
  }})
  useEffect(()=>{
@@ -2520,7 +2624,9 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
   })
  },[profile,rest,gateway,state,q.refetch])
  const queryClient=typeof sdk.useQueryClient==='function'?sdk.useQueryClient():null
- const v3=useCompletionV3(storage,connection,JSON.stringify([connection,profile,activation,scopeGeneration]),()=>matchesGatewayScope(connection,profile,activation,scopeGeneration),q,queryClient,snapshotKey,{id:focusIdAtom,owner:focusOwnerAtom,currentId:focusedId,currentOwner:focusedOwner},showCron,showBotChat,hiddenMessagingSources)
+ const focus={id:focusIdAtom,owner:focusOwnerAtom,currentId:focusedId,currentOwner:focusedOwner}
+ const v3=useCompletionV3(storage,connection,JSON.stringify([connection,profile,activation,scopeGeneration]),()=>matchesGatewayScope(connection,profile,activation,scopeGeneration),q,queryClient,snapshotKey,focus,showCron,showBotChat,hiddenMessagingSources)
+ const shared=useSharedCompletion(rest,connection,scope,sameScope,q,queryClient,snapshotKey,focus,showCron,showBotChat,hiddenMessagingSources)
  const observedSources=data=>(data?.profiles||[]).flatMap(p=>data.version===3?p.events?.map(e=>e.source)??[]:p.status==='ok'?p.rows.map(r=>r.session_source):[])
  const observed=JSON.stringify(q.isError||q.fetchFailureCount?[]:observedSources(q.data))
  useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
@@ -2633,7 +2739,7 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
   return since
  }
  const ackAll=async(owner,isCurrent=()=>true)=>{if(!usable()||!isCurrent())return;const selected=new Set(state.rows.filter(x=>covered(x,owner)).map(x=>x.key));if(!selected.size)return;state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}
- if(q.data?.version===3)return {...v3,version:3,retry:()=>void q.refetch({cancelRefetch:false})}
+ if(q.data?.version===3)return {...(q.data.unreadLedger?shared:v3),version:3,retry:()=>void q.refetch({cancelRefetch:false})}
  // Source classification comes from the scoped completion ledger, not the
  // bounded recent list. Unknown/conflicting evidence stays visible.
  return {version:q.data?.version,activityFor,childMetadataFor,ackAll,unreadSince,clearedAt:name=>usable()&&state.baseline.profiles.has(name)?state.cleared.get(clearKey({name})):null,coverageReady:usable(),covers:name=>state.baseline?.profiles.has(name)===true,error:typeof rest!=='function'?tr('completion.unavailable'):state.failed?tr('completion.saveFailed'):q.isError?tr('completion.unavailable'):state.gap?tr('completion.rebuilt'):state.partial?tr('completion.partial'):null,retry:()=>retry(n=>n+1),has:(name,background=[])=>usable()&&state.rows.some(x=>visibleUnread(x,{name,connectionId:connection},background)),watermark:(owner,id,forAck=false)=>usable()?state.rows.filter(x=>matches(x,owner,id)&&(forAck||visible(x))).map(x=>x.key):[],ack:async(owner,id,keys,isCurrent=()=>true)=>{if(!usable()||!keys.length||!isCurrent())return;const selected=new Set(keys);state.queue=queueSnapshotStorage(async()=>{if(!usable()||!isCurrent())return;const rows=state.rows.map(x=>matches(x,owner,id)&&selected.has(x.key)&&covered(x,owner)?{...x,read:true}:x);await commitAck(owner,rows)}).catch(()=>{if(ref.current===state){state.failed=true;render(n=>n+1)}});await state.queue}}
