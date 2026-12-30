@@ -1,4 +1,4 @@
-import {sessionListFixture} from './session-list-fixture.mjs'
+import {persistedSessionsFixture,sessionListFixture} from './session-list-fixture.mjs'
 // Controlled React/SDK fixture: canonical Bot Chat visibility (showBotChat).
 // Bot Chat is identified by the backend's session_kind ('bot_chat' lineage of the hidden session
 // titled exactly 'Bot Chat'); group-chat plumbing ('hidden' kind or source 'bot_room') never shows.
@@ -27,7 +27,7 @@ const host={onEvent:()=>()=>{},openSession:async(id,opts)=>{opened.push([id,opts
   listCalls.push(structuredClone(params))
   if(params?.title!==undefined){if(titleLookup==='error')throw Error('invalid params for session.list: title');if(titleLookup==='rpc-error')return {error:{message:'nope'}};return {sessions:params.title==='Bot Chat'?[{id:'botroot',resolved_id:'bottip',title:'Bot Chat',source:'tui'}]:[]}}
   return {sessions:structuredClone(listed)}}}
-const storage={get:async k=>value[k],set:async(k,v)=>{if(k==='display-settings-v1')settingWrites++;value[k]=structuredClone(v)}};const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const storage={get:async k=>value[k],set:async(k,v)=>{if(k==='display-settings-v1')settingWrites++;value[k]=structuredClone(v)}};const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args),listPersistedSessions:persistedSessionsFixture(host)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const row=(seq,id,source,kind)=>({seq,admission_id:'a-'+id,session_id:id,session_source:source,...(kind===undefined?{}:{session_kind:kind}),status:'started',outcome:null,generation:1})
 let snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:5,truncated:false,rows:[row(1,'bottip','tui','bot_chat'),row(2,'groupA','tui','hidden'),row(3,'room1','bot_room','hidden'),row(4,'room-visible','bot_room',null),row(5,'normal1','desktop',null)]}]}
 const complete=id=>{const r=snapshot.profiles[0].rows.find(x=>x.session_id===id);r.status='terminal';r.outcome='completed'}

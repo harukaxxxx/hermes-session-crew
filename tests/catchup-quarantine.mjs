@@ -1,4 +1,4 @@
-import {sessionListFixture} from './session-list-fixture.mjs'
+import {persistedSessionsFixture,sessionListFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {execFileSync} from 'node:child_process'
@@ -14,7 +14,7 @@ assert.equal(actual.type,'message.complete');assert.equal(actual.payload.status,
 let value={},events=new Map(),disposals=0,opens=[],acks=[];const atom=v=>({get:()=>v}),route={connectionId:'conn',mode:'remote',profile:'alpha',targetProfile:'alpha'}
 const host={onEvent:(type,fn)=>{events.set(type,fn);return()=>{events.delete(type);disposals++}},openSession:async(...args)=>opens.push(args),state:{connectionId:atom('conn'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async(_r,method)=>method==='session.list'?{sessions:[{id:'s-one',title:'one'},{id:'s-two',title:'two'}]}:{projects:[]}}
 const storage={get:async key=>value[key],set:async(key,val)=>{value[key]=structuredClone(val)}}
-const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},ackStoredSessionId:(...a)=>acks.push(a),useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args),listPersistedSessions:persistedSessionsFixture(host)},ackStoredSessionId:(...a)=>acks.push(a),useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let contribution;mod.namespace.default.register({storage,register:c=>contribution=c});const client=new QueryClient(),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+2000;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 async function send(event){await React.act(async()=>{const f=events.get(event.type)||events.get('*');if(f)f(event);await Promise.resolve()})}

@@ -1,4 +1,4 @@
-import {sessionListFixture} from './session-list-fixture.mjs'
+import {persistedSessionsFixture,sessionListFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -10,7 +10,7 @@ const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'});glo
 const route={connectionId:'fixture',mode:'remote',profile:'beta',targetProfile:'backend-beta'}, atom=v=>({get:()=>v});let liveRoute=route,opens=[],calls=[],loseCreateReply=false,failOpen=false,delayCreate,delayOpen
 const stored=[]
 const host={state:{connectionId:atom('fixture'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'beta'}]})},profileRoutes:async()=>[liveRoute],request:async()=>({}),requestProfile:async(r,m,p)=>{calls.push([r,m,p]);if(m==='session.create'&&delayCreate)return delayCreate;if(m==='session.create'&&loseCreateReply){stored.push({id:`lost-${stored.length+1}`,title:'Background write'});throw Error('fixture lost reply')}return m==='session.list'?{sessions:[{id:'same',title:'Target'},...stored]}:m==='session.create'?{stored_session_id:p.cwd?'new-project':'new-home'}:{projects:[{id:'p',label:'Joined',path:'/work/p',sessionIds:['same'],repos:[]},{id:'e',label:'Empty',path:'/work/e',sessionIds:[],repos:[]},{id:'n',label:'No path',sessionIds:['same'],repos:[]}]}},openSession:async(...args)=>{opens.push(args);if(failOpen)throw Error('open fixture failure');return delayOpen}}
-const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args),listPersistedSessions:persistedSessionsFixture(host)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let contribution;mod.namespace.default.register({rest:async(path,opts)=>Promise.reject(Error('fixture unavailable')),register:c=>contribution=c});const client=new QueryClient(),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+1500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 await React.act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render())));await until(()=>document.querySelector('button'));await React.act(async()=>document.querySelector('button').click());await until(()=>document.body.textContent.includes('Target'))

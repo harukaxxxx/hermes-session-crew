@@ -13,8 +13,8 @@ const avatar=name=>page.getByRole('button',{name:new RegExp('^'+name+' ·')})
 const rows=page.locator('[data-recent-row]')
 const menu=page.locator('[data-avatar-context]')
 const latest=menu.getByRole('button',{name:'Open latest',exact:true})
-const starts=()=>page.evaluate(()=>window.calls.filter(c=>c.scope==='stored').map(c=>[c.epoch,c.name,c.priority]))
-const allCalls=()=>page.evaluate(()=>window.calls.map(({epoch,name,scope})=>[epoch,name,scope]))
+const starts=()=>page.evaluate(()=>window.calls.map(c=>[c.epoch,c.name]))
+const allCalls=()=>page.evaluate(()=>window.calls.map(({epoch,name})=>[epoch,name]))
 const quiet=async(expected,why)=>{await page.clock.runFor(650);assert.deepEqual(await starts(),expected,why)}
 const pending=async(name,epoch=1)=>{
  await page.waitForFunction(key=>Object.hasOwn(window.gates,key),`${epoch}:${name}`)
@@ -54,12 +54,11 @@ try{
   window.calls=[]
   window.gates={}
   window.nextActivation=()=>window.fixtureSetActivation(++epoch)
-  window.fixtureSessionList=(route,{scope},_timeout,{spawnPriority:priority})=>{
+  window.fixtureSessionList=(route,{scope})=>{
    const name=route.profile,key=`${epoch}:${name}`
-   window.calls.push({epoch,name,scope,priority})
-   if(scope==='live')return {scope,sessions:[]}
+   window.calls.push({epoch,name})
    return new Promise((resolve,reject)=>{
-    if(window.gates[key])throw Error('duplicate stored request for '+key)
+    if(window.gates[key])throw Error('duplicate list read for '+key)
     window.gates[key]=error=>{
      delete window.gates[key]
      if(error)reject(Error('fixture cold list failure'))
@@ -78,17 +77,17 @@ try{
  await quiet([],'a ready but hidden page does not start a warm')
  await visible(false)
  try{await pending('Nova')}catch(error){throw Error('expected the first three displayed owners to prewarm before any click',{cause:error})}
- const first=[[1,'Mika','background'],[1,'Aster','background'],[1,'Nova','background']]
+ const first=[[1,'Mika'],[1,'Aster'],[1,'Nova']]
  await quiet(first,'three slow warms hold the next owner')
- assert.deepEqual((await allCalls()).filter(c=>c[1]==='Mika'),[[1,'Mika','stored'],[1,'Mika','live']],'the live list does not wait for the stored one')
+ assert.deepEqual((await allCalls()).filter(c=>c[1]==='Mika'),[[1,'Mika']],'a warm is one read')
  assert.equal(await page.evaluate(()=>window.officeClient.getQueryCache().findAll({queryKey:['sessioncrew','projects']}).length),0)
  await avatar('Iris').click({button:'right'});await pending('Iris')
- const clicked=[...first,[1,'Iris','foreground']]
- assert.deepEqual(await starts(),clicked,'a click takes the foreground path while the warm budget is full')
+ const clicked=[...first,[1,'Iris']]
+ assert.deepEqual(await starts(),clicked,'a click starts at once while the warm budget is full')
  await dismissMenu()
  await finish('Mika')
- await quiet(clicked,'the foreground request counts against the budget')
- const throughOrin=[...clicked,[1,'Orin','background']]
+ await quiet(clicked,'the clicked request counts against the budget')
+ const throughOrin=[...clicked,[1,'Orin']]
  await assertNext('Nova',{},throughOrin,'Orin starts without a cooldown after a slot frees up')
  const reusedCalls=async()=>(await allCalls()).filter(([,name])=>name==='Mika'||name==='Nova')
  const beforeOpen=await reusedCalls()
@@ -104,7 +103,7 @@ try{
  await quiet(throughOrin,'the cold menu joins the existing same-owner warm')
  await finish('Aster');await latest.waitFor()
  assert.equal(await latest.getAttribute('aria-disabled'),null)
- assert.deepEqual((await allCalls()).filter(c=>c[1]==='Aster'),[[1,'Aster','stored'],[1,'Aster','live']])
+ assert.deepEqual((await allCalls()).filter(c=>c[1]==='Aster'),[[1,'Aster']])
  // Reorder midway, remove one pending owner, and age a directly fetched owner.
  await page.evaluate(async()=>{
   const client=window.officeClient
@@ -115,7 +114,7 @@ try{
  })
  await avatar('Jules').waitFor({state:'detached'})
  await quiet(throughOrin,'the open compact menu pauses new background work')
- const completed=[...throughOrin,[1,'Kira','background']]
+ const completed=[...throughOrin,[1,'Kira']]
  await dismissMenu();await pending('Kira')
  await finish('Orin',{error:true});await finish('Iris');await finish('Kira');await idle()
  await page.evaluate(async()=>{
@@ -127,11 +126,11 @@ try{
  })
  await quiet(completed,'no loop, no removed or invalid owners, and no second automatic fetch for stale lists')
  await avatar('Orin').click({button:'right'});await pending('Orin')
- const retried=[...completed,[1,'Orin','foreground']]
+ const retried=[...completed,[1,'Orin']]
  assert.deepEqual(await starts(),retried,'failed warm leaves a cold user retry')
  await finish('Orin',{error:true});await menu.getByRole('alert').getByText(/fixture cold list failure/).waitFor()
  await dismissMenu()
- console.log('PASS ordered warm of at most three, parallel lists, immediate foreground, dedupe, first warm open, invalid/removed skips, stale skip and cold error')
+ console.log('PASS ordered warm of at most three, one read each, immediate clicks, dedupe, first warm open, invalid/removed skips, stale skip and cold error')
 
  // The host drops unobserved queries after five minutes; the last list must still open at once.
  await page.clock.fastForward(6*60*1000)
@@ -141,7 +140,7 @@ try{
  await rows.first().waitFor()
  assert.equal(await rows.first().locator('strong').textContent(),'Mika session 1','a collected list opens with its last rows')
  assert.equal(await loading.count(),0,'no loading message while the kept rows refresh')
- assert.deepEqual(await starts(),[...retried,[1,'Mika','foreground']],'the opened list refreshes once')
+ assert.deepEqual(await starts(),[...retried,[1,'Mika']],'the opened list refreshes once')
  await finish('Mika',{error:true})
  await page.getByRole('alert').getByText(/fixture cold list failure/).waitFor()
  assert.equal(await rows.count(),1,'a failed refresh keeps the last rows and reports the failure')
@@ -150,23 +149,23 @@ try{
 
  await page.goto(url);await avatar('Mika').waitFor();await routes();await pending('Nova')
  await visible(true);await finish('Mika');await finish('Aster');await finish('Nova');await idle()
- const pair=name=>[[1,name,'stored'],[1,name,'live']]
- assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(pair),'hide does not cancel the already-running shared lists')
+ const one=name=>[[1,name]]
+ assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(one),'hide does not cancel the already-running shared lists')
  await quiet(first,'hide stops the next dispatch')
  await avatar('Mika').click({button:'right'});await latest.waitFor()
  assert.equal(await latest.getAttribute('aria-disabled'),null)
- assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(pair),'first compact open uses prewarmed rows without another request')
+ assert.deepEqual(await allCalls(),['Mika','Aster','Nova'].flatMap(one),'first compact open uses prewarmed rows without another request')
  await visible(false)
  await quiet(first,'show does not bypass the open compact menu')
  await dismissMenu();await pending('Jules')
- const second=[...first,...['Iris','Orin','Jules'].map(name=>[1,name,'background'])]
+ const second=[...first,...['Iris','Orin','Jules'].map(name=>[1,name])]
  await page.evaluate(()=>{window.fixtureSetProfile('away');window.fixtureSetProfile('Aster');window.nextActivation()})
  await routes()
  await quiet(second,'requests of the previous activation still count against the budget')
  await finish('Iris');await pending('Iris',2)
- assert.deepEqual(await starts(),[...second,[2,'Iris','background']],'a new activation keeps recent lists and only reloads the one it had to reject')
+ assert.deepEqual(await starts(),[...second,[2,'Iris']],'a new activation keeps recent lists and only reloads the one it had to reject')
  await finish('Orin');await finish('Jules');await pending('Jules',2)
- const reactivated=[...second,...['Iris','Orin','Jules'].map(name=>[2,name,'background'])]
+ const reactivated=[...second,...['Iris','Orin','Jules'].map(name=>[2,name])]
  await quiet(reactivated,'same-scope reactivation cannot dispatch the old queue')
  await avatar('Mika').click();await pending('Mika',2)
  assert.equal(await rows.first().locator('strong').textContent(),'Mika session 1','a new activation opens with the last rows')
@@ -178,6 +177,6 @@ try{
  await pending('Kira',2);await finish('Kira',{epoch:2});await idle()
  await page.clock.fastForward(6*60*1000)
  await page.evaluate(()=>window.nextActivation());await routes();await pending('Nova',3)
- assert.deepEqual((await starts()).filter(([epoch])=>epoch===3),['Mika','Aster','Nova'].map(name=>[3,name,'background']),'an activation refreshes lists older than five minutes')
+ assert.deepEqual((await starts()).filter(([epoch])=>epoch===3),['Mika','Aster','Nova'].map(name=>[3,name]),'an activation refreshes lists older than five minutes')
  console.log('PASS visibility pause/resume, in-flight completion on hide, activation fencing, kept rows across activations and aged refresh')
 }finally{await browser.close()}

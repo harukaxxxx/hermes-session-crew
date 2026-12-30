@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -14,6 +15,7 @@ const mk=(id,source,seq)=>({seq,admission_id:id,session_id:id,session_source:sou
 let snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:5,truncated:false,rows:[mk('d','discord',1),mk('t','telegram',2),mk('n','desktop',3),mk('u','custom_plugin',4),mk('o','oneshot',5)]}]}
 let snapshotFails=false
 const rest=async(p,opts)=>p==='/completion-snapshot'?(snapshotFails?Promise.reject(Error('fixture failure')):structuredClone(snapshot)):p==='/row-owners'?{owners:{},sources:{}}:{}
+host.listPersistedSessions=persistedSessionsFixture(host)
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate()
 let client,root,renderFixture
 async function until(fn){const end=Date.now()+4000;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
@@ -45,15 +47,7 @@ for(const source of sources){
  await click(bulk('Show all'));await until(()=>value['display-settings-v1'].hiddenMessagingSources.length===0&&dot());await until(()=>document.body.textContent.includes('Platform session'))
  assert.equal(unread().length,1,source+' unread preserved');await unmount();await mount();assert.equal(dot(),true,source+' visible avatar unread');await unmount()
 }
-// Canonical live/stored conflicts must survive filtering in both directions,
-// including cron and absent evidence.
-for(const [live,stored] of [['discord','desktop'],['desktop','discord'],['cron','desktop'],['desktop','cron'],['discord',null],[null,'discord']]){
- value={'display-settings-v1':{hideOffline:false,showCron:false,hideMessaging:true,hiddenProfiles:[]}}
- snapshot={version:2,source_root:'default',source_id:'source1',server_epoch:'epoch1',profiles:[{profile:'alpha',status:'ok',database_id:'db1',high_water:0,truncated:false,rows:[]}]}
- host.requestProfile=async(r,m,p)=>m==='session.active_list'?{sessions:[]}:m==='session.list'?{scope:p.scope,sessions:[{id:'conflict',title:'Conflicting session',source:p.scope==='live'?live:stored}]}:m==='subagent.roster'?{sessions:[]}:{projects:[]}
- await mount();await click(document.querySelector('.profile-rail-hit'));await until(()=>document.body.textContent.includes('Conflicting session'));assert.equal(document.querySelectorAll('[data-recent-row]').length,1,`${live}/${stored}`);assert.notEqual(toggle('Discord')?.closest('details'),null,'conflict is not observed as a known platform');await unmount()
-}
-console.log('PASS messaging visibility, unread, persistence, source conflicts and oneshot')
+console.log('PASS messaging visibility, unread, persistence and oneshot')
 // Observations combine successful recent queries and even truncated valid snapshots.
 value={'display-settings-v1':{hideOffline:false,showCron:true,hiddenProfiles:[]}}
 rows=[{id:'recent',title:'Recent only',source:'line'}]

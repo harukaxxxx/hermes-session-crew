@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import {localRestPrelude} from './rest-v1-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
@@ -21,6 +22,7 @@ const clientSource=await readFile(join(checkout,'apps/desktop/src/api/client.ts'
 const extract=(start,end)=>{assert.ok(clientSource.includes(start)&&clientSource.includes(end));return clientSource.slice(clientSource.indexOf(start),clientSource.indexOf(end,clientSource.indexOf(start)))}
 const helperSource=[extract('export function profileScoped(',"\n/** A session's OWNER"),extract('export function connectionScoped()','\n// Whether the window'),extract('export function hermesApi<T>(', '\n// ── Capability scope')].join('\n')
 globalThis.__railScope={get:()=>({profile:host.state.gatewayProfile.get(),connectionId:host.state.connectionId.get()})}
+host.listPersistedSessions=persistedSessionsFixture(host)
 const helper=new SourceTextModule((await transform('const $apiRequestScope = globalThis.__railScope;\n'+localRestPrelude(clientSource)+helperSource,{loader:'ts',format:'esm'})).code);await helper.link(()=>{throw Error('unexpected helper import')});await helper.evaluate()
 const transportCalls=[];let ideaFailures=1,holdIdea=false,finishSave
 window.hermesDesktop={api:async req=>{transportCalls.push(req);if(req.path==='/api/plugins/sessioncrew/folders/idea'){if(ideaFailures-->0)throw Error('fixture save failure');const result={status:'saved',path:req.body.path+'/IDEA.md',project_id:req.body.project_id,owner:req.body.owner};if(holdIdea)return new Promise(resolve=>finishSave=()=>resolve(result));return result};assert.equal(req.path,'/api/plugins/sessioncrew/folders');const target=req.body.path||'/fixture';return {root:'/fixture',root_id:'synthetic',runtime_id:'runtime',scope:req.body.path?'gateway-filesystem':'gateway-hermes-root',path:target,directory_id:'id:'+target,parts:[],directories:target==='/fixture'?['one','two','unknown','delta','ambiguous']:[],next_after:null}}}

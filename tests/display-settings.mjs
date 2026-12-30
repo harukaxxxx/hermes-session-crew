@@ -1,4 +1,4 @@
-import {sessionListFixture} from './session-list-fixture.mjs'
+import {persistedSessionsFixture,sessionListFixture} from './session-list-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {SourceTextModule,SyntheticModule} from 'node:vm'
@@ -7,7 +7,7 @@ const require=createRequire((process.env.HERMES_CHECKOUT||process.env.HERMES_AGE
 const React=require('react'),{createRoot}=require('react-dom/client'),{JSDOM}=require('jsdom'),jsx=require('react/jsx-runtime'),{useQuery,QueryClient,QueryClientProvider}=require('@tanstack/react-query')
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'});globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
 const atom=value=>({get:()=>value}),host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'},{name:'beta'},{name:'new'}]})},requestProfile:async(route,method,params)=>method==='session.list'?(params?.title!==undefined?{sessions:params.title==='Bot Chat'?[{id:'bot-root',resolved_id:'bot-tip',title:'Bot Chat',source:'tui'}]:[]}:{sessions:[{id:'one',title:'cron-like title',source:'desktop'},{id:'two',title:'Scheduled',source:'cron'},{id:'three',title:'Unknown source'},{id:'four',title:'Group room',source:'bot_room'}]}):{projects:[]}}
-const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null},source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args),listPersistedSessions:persistedSessionsFixture(host)},useValue:a=>a.get(),useQuery,Popover:()=>null,PopoverContent:()=>null,PopoverTrigger:()=>null},source=await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')
 const mod=new SourceTextModule(source+'\nexport {createPreferences,Settings,Recent,officeStatus,recentData,profileVisible,DialogRestContext};');await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate()
 const {createPreferences,Settings,Recent,officeStatus,recentData,profileVisible,DialogRestContext}=mod.namespace
 for(const legacy of [undefined,false,true]){

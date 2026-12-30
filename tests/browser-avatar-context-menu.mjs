@@ -45,7 +45,6 @@ try{
    if(claimedImage){event.preventDefault();event.stopPropagation()}
   },true)
   window.listCalls=[]
-  window.listPriorities=[]
   const params=new URLSearchParams(location.search)
   if(params.has('quickJoin'))window.delayList='Mika'
   if(params.has('quickRoute')){
@@ -55,15 +54,13 @@ try{
    })
   }
   window.fixtureSessionTimes={Aster:{'aster-latest':75},Mika:{old:10,'mika-latest':100,cron:200,live:50}}
-  window.fixtureSessionList=(route,{scope},_timeout,{spawnPriority}={})=>{
+  window.fixtureSessionList=(route,{scope})=>{
    window.listCalls.push([route.profile,scope])
-   window.listPriorities.push([route.profile,spawnPriority])
    const session=(id,source='desktop')=>({id,title:id,source})
    const stored=window.storedOverride?.[route.profile]??(route.profile==='Mika'?[session('old'),session('cron','cron'),session('mika-latest')]:[session('aster-latest')])
-   const live=route.profile==='Mika'?[session('live')]:[]
-   const result={scope,sessions:scope==='stored'?(window.emptyList?[session('cron','cron')]:stored):window.emptyList?[]:live}
+   const result={scope,sessions:window.emptyList?[session('cron','cron')]:route.profile==='Mika'?[session('live'),...stored]:stored}
    if(window.listError)throw Error('fixture list failure')
-   if((window.delayList===true||window.delayList===route.profile)&&scope==='stored')return new Promise((resolve,reject)=>{window.finishList=(error)=>{delete window.finishList;window.delayList=false;if(error)reject(Error(error));else resolve(result)}})
+   if(window.delayList===true||window.delayList===route.profile)return new Promise((resolve,reject)=>{window.finishList=(error)=>{delete window.finishList;window.delayList=false;if(error)reject(Error(error));else resolve(result)}})
    return Promise.resolve(result)
   }
  })
@@ -118,11 +115,11 @@ try{
  const unread=[['Aster','mika-latest',false],['Aster','aster-latest',false],['Mika','mika-latest',false],['Mika','outside-recent',false],['Mika','cron',false]]
  assert.deepEqual(await ledger(),unread)
 
- // A fresh reopen must not make even a deferred stored request.
+ // A fresh reopen must not make even a deferred list read.
  const warmCalls=await listCount()
  await page.evaluate(()=>window.delayList=true)
  await avatar('Mika').press('Shift+F10');await latestState('開啟最近',false)
- assert.equal(await listCount(),warmCalls,'fresh context reopen sends zero session.list requests')
+ assert.equal(await listCount(),warmCalls,'fresh context reopen sends zero list reads')
  await latest.press('Escape');await menu.waitFor({state:'detached'})
 
  // Expired results permit queuing the refresh, but not opening a stale rank.
@@ -132,11 +129,11 @@ try{
  await latestState('開啟最近',false);await waitForList()
  await latest.and(menu.locator(':focus')).waitFor()
  await latest.press('Enter');await latest.press('Enter')
- assert.equal(await openCount(),0);assert.equal(await listCount(),warmCalls+2,'queued clicks join the one deferred stored/live refresh')
+ assert.equal(await openCount(),0);assert.equal(await listCount(),warmCalls+1,'queued clicks join the one deferred refresh')
  await latest.press('Escape');await menu.waitFor({state:'detached'})
  await finishList();await waitForIdle()
  assert.equal(await openCount(),0,'dismissed refresh does not navigate')
- assert.equal(await listCount(),warmCalls+2,'one stored/live refresh pair')
+ assert.equal(await listCount(),warmCalls+1,'one refresh')
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')?.startsWith('Mika ·'))
  assert.deepEqual(await ledger(),unread,'opening, waiting, and dismissing do not mark read')
 
@@ -145,7 +142,7 @@ try{
  assert.equal(await rows.first().locator('strong').textContent(),'mika-latest','ordinary left-click opens Recent with its normal activity order and cron filter')
  assert.equal(await rows.filter({hasText:'cron'}).count(),0)
  await right('Mika');await latestState('開啟最近',false)
- assert.equal(await listCount(),warmCalls+2,'fresh panel to context switch sends zero session.list requests')
+ assert.equal(await listCount(),warmCalls+1,'fresh panel to context switch sends zero list reads')
  assert.ok(await focus(latest),'ready action has keyboard focus')
  await page.evaluate(()=>window.fixtureOpenSession=()=>new Promise(resolve=>{window.finishOpen=resolve}))
  await latest.click()
@@ -199,11 +196,11 @@ try{
  assert.equal(await listCount(),beforeClick,'an open compact menu does not poll on expiry')
  await latest.press('Enter');await waitForList();await latest.press('Enter')
  assert.equal(await openCount(),beforeOpen,'expired click cannot open the old result while waiting')
- assert.equal(await listCount(),beforeClick+2)
+ assert.equal(await listCount(),beforeClick+1)
  await page.evaluate(()=>document.querySelector('[role="switch"][aria-label="Show Cron sessions"]').click())
  await page.waitForFunction(()=>document.querySelector('[role="switch"][aria-label="Show Cron sessions"]').getAttribute('aria-checked')==='true')
  await finishList();await menu.waitFor({state:'detached'})
- assert.equal(await listCount(),beforeClick+2,'queued retry uses one stored/live pair')
+ assert.equal(await listCount(),beforeClick+1,'queued retry uses one read')
  assert.equal(await openCount(),beforeOpen+1)
  assert.deepEqual(await page.evaluate(()=>window.openCalls.at(-1)),['new-cron',{route:{connectionId:'fixture',mode:'remote',profile:'Mika',targetProfile:'Mika'},intent:'in-place'}])
 
@@ -243,7 +240,7 @@ try{
  await page.evaluate(()=>window.finishNewActivation());await menu.waitFor({state:'detached'})
  assert.equal(await openCount(),beforeOpen+2)
  assert.equal(await page.evaluate(()=>window.openCalls.at(-1)[0]),'activation-2')
- console.log('PASS shared Recent cache: zero warm session.list calls, one stored/live pair per deferred refresh, current filters, failure/empty/dismiss/owner/activation fencing')
+ console.log('PASS shared Recent cache: zero warm list reads, one read per deferred refresh, current filters, failure/empty/dismiss/owner/activation fencing')
 
  await page.goto(url+'&gallery')
  const owner=avatar('Mika'),face=owner.locator('img[data-avatar]')
@@ -269,7 +266,6 @@ try{
 
  const quick=()=>avatar('Mika').dblclick()
  const mikaLists=()=>page.evaluate(()=>window.listCalls.filter(([owner])=>owner==='Mika').map(([,scope])=>scope))
- const mikaPriorities=()=>page.evaluate(()=>window.listPriorities.filter(([owner])=>owner==='Mika').map(([,priority])=>priority))
  const expectOpens=async(ids)=>{
   assert.deepEqual(await page.evaluate(()=>window.openCalls??[]),ids.map(id=>[id,{route:{connectionId:'fixture',mode:'remote',profile:'Mika',targetProfile:'Mika'},intent:'in-place'}]))
   assert.equal(await page.evaluate(()=>window.createCalls?.length??0),0,'quick-open never creates a session')
@@ -282,21 +278,20 @@ try{
  await quick();await latestState('載入最近...',true)
  assert.deepEqual(await mikaLists(),[])
  await page.evaluate(()=>window.finishRoutes());await waitForList()
- assert.deepEqual(await mikaLists(),['stored','live'])
- assert.deepEqual(await mikaPriorities(),['foreground','foreground'])
+ assert.deepEqual(await mikaLists(),['stored'])
  await quick();await latestState('載入最近...',true)
- assert.deepEqual(await mikaLists(),['stored','live'],'repeated double-click joins the held request')
+ assert.deepEqual(await mikaLists(),['stored'],'repeated double-click joins the held request')
  await expectOpens([])
  await finishList();await menu.waitFor({state:'detached'})
  await expectOpens(['mika-latest'])
- assert.deepEqual(await mikaLists(),['stored','live'])
+ assert.deepEqual(await mikaLists(),['stored'])
 
  // Warm double-click opens immediately despite a held-RPC fixture, and never
- // sends a stored or live request. Desktop-like input still drives the click.
+ // sends a list read. Desktop-like input still drives the click.
  await page.evaluate(()=>window.delayList='Mika')
  await quick();await page.waitForFunction(()=>window.openCalls?.length===2);await menu.waitFor({state:'detached'})
  await expectOpens(['mika-latest','mika-latest'])
- assert.deepEqual(await mikaLists(),['stored','live'])
+ assert.deepEqual(await mikaLists(),['stored'])
 
  // A new click sequence can remount the compact view while navigation is
  // still pending. The second sequence must not send another open.
@@ -314,7 +309,7 @@ try{
  })
  await quick();await menu.waitFor();await waitForList()
  await expectOpens(['mika-latest','mika-latest','mika-latest'])
- assert.deepEqual(await mikaLists(),['stored','live','stored','live'])
+ assert.deepEqual(await mikaLists(),['stored','stored'])
  await finishList();await menu.waitFor({state:'detached'})
  const opened=['mika-latest','mika-latest','mika-latest','new-first']
  await expectOpens(opened)
@@ -362,13 +357,11 @@ try{
 
  // If prewarm got there first, keep the same cache request and use its result.
  await page.goto(url+'&quickJoin');await waitForList()
- assert.deepEqual(await mikaLists(),['stored','live'])
- assert.deepEqual(await mikaPriorities(),['background','background'])
+ assert.deepEqual(await mikaLists(),['stored'])
  await quick();await latestState('載入最近...',true);await expectOpens([])
- assert.deepEqual(await mikaLists(),['stored','live'])
+ assert.deepEqual(await mikaLists(),['stored'])
  await finishList();await menu.waitFor({state:'detached'});await expectOpens(['mika-latest'])
- assert.deepEqual(await mikaLists(),['stored','live'])
- assert.deepEqual(await mikaPriorities(),['background','background'])
+ assert.deepEqual(await mikaLists(),['stored'])
  console.log('PASS avatar double-click: cold foreground fetch, joined prewarm, warm cache, new ranking, filtered empty, error, pause, repeated navigation, dismissal, owner and scope cancellation')
 
  // Compare the two plugin-owned menus through the real SDK components and CSS.

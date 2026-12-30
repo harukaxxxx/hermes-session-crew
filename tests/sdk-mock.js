@@ -35,6 +35,8 @@ const fixtureOpenSession=host.openSession
 host.openSession=async (...args)=>{await fixtureOpenSession(...args);await window.fixtureOpenSession?.(...args)}
 host.state.gateway=gatewayAtom
 if(window.fixtureProfileRoutes)host.profileRoutes=window.fixtureProfileRoutes
+// The recent list reads the host's persisted sessions; serve the rows the session.list fixtures describe.
+host.listPersistedSessions=async(route,{limit})=>{const reply=await host.requestProfile(route,'session.list',{limit,scope:'stored'});if(reply?.error)throw reply.error;return reply}
 const fixtureRequestProfile=host.requestProfile
 host.requestProfile=async(route,method,params,...rest)=>{
  if(method==='session.list'){

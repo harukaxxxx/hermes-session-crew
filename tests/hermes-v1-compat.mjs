@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -20,6 +21,7 @@ const host={state,profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profile
  return {sessions:[],projects:[]}
 }}
 const sdk={host,useValue:a=>React.useSyncExternalStore(a.subscribe,a.get,a.get),useQuery,useGatewayActivationEpoch:()=>4,gatewayActivationEpoch:()=>4,...createPopoverFixture(React)}
+host.listPersistedSessions=persistedSessionsFixture(host)
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
 await mod.link(name=>{const exports=name==='@hermes/plugin-sdk'?sdk:name==='react'?React:jsx;return new SyntheticModule(Object.keys(exports),function(){for(const [key,value] of Object.entries(exports))this.setExport(key,value)})})
 await mod.evaluate()
@@ -67,7 +69,7 @@ try {
  await until(()=>rowTitles().length===3,'foreign-owner recents render')
  assert.deepEqual(rowTitles(),['Recently active','Older','Untimed'])
  assert.deepEqual(cache('recent')[0].state.data.rows.map(r=>r.last_activity_at),[now-10,now-100,null])
- assert.ok(rpc.filter(([,m])=>m==='session.list').every(([r,,p])=>r===route&&p.picker))
+ assert.ok(rpc.filter(([,m])=>m==='session.list').every(([r])=>r===route))
  assert.equal(document.querySelector('[role="alert"]'),null)
  assert.ok(!restCalls.includes('/recent-activity'))
  const keys=['status','completion-snapshot','roster','recent']

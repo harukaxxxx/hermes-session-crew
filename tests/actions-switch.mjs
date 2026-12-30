@@ -1,4 +1,4 @@
-import {sessionListFixture} from './session-list-fixture.mjs'
+import {persistedSessionsFixture,sessionListFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -8,7 +8,7 @@ const require=createRequire((process.env.HERMES_CHECKOUT||process.env.HERMES_AGE
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'});globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
 const atom=v=>({get:()=>v}),routes=['alpha','beta'].map(profile=>({connectionId:'fixture',mode:'remote',profile,targetProfile:'backend-'+profile}));let openCalls=[],creates=[],finishCreate
 const host={state:{connectionId:atom('fixture'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'},{name:'beta'}]})},profileRoutes:async()=>routes,request:async()=>({}),requestProfile:async(r,m,p)=>{if(m==='session.create'){creates.push([r,m,p]);return new Promise(resolve=>finishCreate=resolve)}return m==='session.list'?{sessions:[{id:'same',title:r.profile+' session'}]}:{projects:[]}},openSession:async(...a)=>openCalls.push(a)}
-const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
+const sdk={host:{...host,requestProfile:(...args)=>sessionListFixture(host.requestProfile,...args),listPersistedSessions:persistedSessionsFixture(host)},useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let contribution;mod.namespace.default.register({rest:async(path,opts)=>path==='/status'?[]:path==='/completion-snapshot'?{version:2,source_root:'default',source_id:'fixture',server_epoch:'fixture',profiles:['alpha','beta'].map(profile=>({profile,status:'ok',database_id:'db-'+profile,high_water:0,truncated:false,rows:[]}))}:Promise.reject(Error('fixture unavailable')),register:c=>contribution=c});const client=new QueryClient(),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+1500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 async function click(label){const b=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')?.startsWith(label)||b.textContent===label);assert.ok(b,label);await React.act(async()=>b.click())}

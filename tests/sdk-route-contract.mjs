@@ -12,10 +12,11 @@ globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.
 const descriptor={connectionId:'c',mode:'remote',profile:'alpha',targetProfile:'different-backend'}
 const atom=v=>({get:()=>v})
 async function scenario(routes,valid){
- const calls=[],opens=[]
+ const calls=[],lists=[],opens=[]
  const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha'),profile:atom('unrelated')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>routes,
   request:async()=>{throw Error('owner routing must not fall back to active gateway')},
-  requestProfile:async(...args)=>{calls.push(args);return args[1]==='session.list'?{scope:args[2].scope,sessions:args[2].scope==='live'?[]:[{id:'x',title:'SDK routed'}]}:{projects:[]}},
+  listPersistedSessions:async(...args)=>{lists.push(args);return {sessions:[{id:'x',title:'SDK routed'}]}},
+  requestProfile:async(...args)=>{calls.push(args);return {projects:[]}},
   openSession:async(...args)=>opens.push(args)}
  const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
  const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'))
@@ -29,14 +30,14 @@ async function scenario(routes,valid){
   await React.act(async()=>document.querySelector('button').click())
   if(valid){
    await until(()=>document.body.textContent.includes('SDK routed'))
-   assert.deepEqual(calls.find(c=>c[1]==='session.list'),[descriptor,'session.list',{limit:200,scope:'stored',picker:true},30000,{spawnPriority:'foreground'}])
+   assert.deepEqual(lists,[[descriptor,{profile:'different-backend',limit:500}]])
    assert.ok(calls.some(c=>c[1]==='projects.tree'))
    for(const call of calls)assert.deepEqual(call[0],descriptor,'complete targetProfile/connection/mode must reach public SDK unchanged')
    await React.act(async()=>document.querySelector('[data-recent-row]').click())
    assert.deepEqual(opens,[['x',{route:descriptor,intent:'in-place'}]])
   }else{
    await until(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Retry'))
-   assert.deepEqual(calls,[],'ambiguous/incomplete owner must never reach SDK')
+   assert.deepEqual([...calls,...lists],[],'ambiguous/incomplete owner must never reach SDK')
    assert.deepEqual(opens,[])
   }
  }finally{await React.act(async()=>root.unmount());client.clear()}

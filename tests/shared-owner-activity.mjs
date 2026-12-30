@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -17,6 +18,7 @@ const snapshot={version:2,source_root:'default',source_id:'source',server_epoch:
 const rest=async(p,opts)=>p==='/status'?(++statusReads,holdStatus?holdStatus(office):[office,...(betaOffice?[betaOffice]:[])]):p==='/row-owners'?{owners:Object.fromEntries(opts.body.ids.map(id=>[id,owners[id]])),sources:Object.fromEntries(opts.body.ids.map(id=>[id,sources[id]]))}:structuredClone(snapshot)
 const useValue=a=>React.useSyncExternalStore(a.subscribe,a.get,a.get)
 const sdk={host,useValue,useGatewayActivationEpoch:()=>useValue(epoch),gatewayActivationEpoch:epoch.get,useQuery,...createPopoverFixture(React)}
+host.listPersistedSessions=persistedSessionsFixture(host)
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const o=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(o),function(){for(const [k,v] of Object.entries(o))this.setExport(k,v)})});await mod.evaluate()
 const saved={'display-settings-v1':{hideOffline:false,showCron:false,developerMode:true,hiddenProfiles:[],recentSessionCount:3}}
 let contribution,settingsPage;mod.namespace.default.register({storage:{get:async key=>saved[key],set:async(key,value)=>{saved[key]=structuredClone(value)}},rest,register:x=>contribution=x,registerSettingsPage:x=>settingsPage=x});const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),root=createRoot(document.getElementById('root'))

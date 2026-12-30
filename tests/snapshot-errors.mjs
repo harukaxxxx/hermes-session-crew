@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {execFileSync} from 'node:child_process'
@@ -16,6 +17,7 @@ let dropWrites=false;const storage={get:async key=>value[key],set:async(key,val)
 const sdk={host,ackStoredSessionId:(...a)=>acks.push(a),useValue:a=>a.get(),useQuery,...createPopoverFixture(React)}
 
 let calls=0;const rest=async path=>{if(path==='/completion-snapshot')calls++;throw Error('404')};
+host.listPersistedSessions=persistedSessionsFixture(host)
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let contribution;mod.namespace.default.register({storage,rest,register:c=>contribution=c});const client=new QueryClient(),root=createRoot(document.getElementById('root'));
 async function until(fn){const end=Date.now()+4500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout')}
 await React.act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render())));await until(()=>document.querySelector('[data-completion-error]'));assert.equal(calls,3,'initial request plus two bounded retries');const query=client.getQueryCache().find({queryKey:['sessioncrew','completion-snapshot'],exact:false});assert.equal(query.options.refetchInterval,15000,'failed query still polls');await React.act(async()=>document.querySelector('[data-completion-error]').click());await until(()=>calls===4);await React.act(async()=>root.unmount());client.clear();

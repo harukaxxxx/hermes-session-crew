@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const checkout=process.env.HERMES_CHECKOUT||process.env.HERMES_AGENT_ROOT
 const require=createRequire(checkout+'/package.json'),{build}=require('esbuild'),{chromium}=require('playwright')
 const source=await readFile('desktop/plugin.js','utf8')
-const sdk=`export const host={requestProfile:(...a)=>window.fixtureRequest(...a),state:{connectionId:{get:()=> 'c'},gatewayProfile:{get:()=> 'alpha'}}}; export {useQuery} from '@tanstack/react-query'; export const useValue=x=>x.get(); export const Popover=()=>null,PopoverContent=()=>null,PopoverTrigger=()=>null;`
+const sdk=`export const host={requestProfile:(...a)=>window.fixtureRequest(...a),listPersistedSessions:(route,options)=>window.fixtureRequest(route,'session.list',options),state:{connectionId:{get:()=> 'c'},gatewayProfile:{get:()=> 'alpha'}}}; export {useQuery} from '@tanstack/react-query'; export const useValue=x=>x.get(); export const Popover=()=>null,PopoverContent=()=>null,PopoverTrigger=()=>null;`
 const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {Recent,DialogRestContext} from 'fixture-plugin'; const rest=async()=>{window.activityRequests++;throw Error('unexpected fixture request')};
 const root=createRoot(document.getElementById('root'));const owner={connectionId:'c',name:'alpha',route:{connectionId:'c',profile:'alpha',targetProfile:'alpha',mode:'remote'}};let client,instance=0,settings,cap;
 window.mountRecent=(mode,recentSessionCount)=>{client?.clear();instance++;owner.route.targetProfile='alpha-'+instance;/* a cold owner per mount */window.resolveSessions=null;window.rejectSessions=null;settings=recentSessionCount===undefined?undefined:{recentSessionCount,showCron:false,hiddenMessagingSources:[]};cap=settings?960:400;client=new QueryClient({defaultOptions:{queries:{retry:false}}});window.renderRecent(mode)};
@@ -18,7 +18,7 @@ try{
  const page=await browser.newPage({viewport:{width:900,height:700}})
  await page.setContent('<style>*{box-sizing:border-box}body{font:14px system-ui}button{font:inherit}</style><div id="root"></div>')
  await page.addScriptTag({path:out})
- await page.evaluate(()=>{window.sessionRequests=[];window.activityRequests=0;window.fixtureRequest=(_route,method,params)=>method==='session.list'?(window.sessionRequests.push(params),params.scope==='live'?Promise.resolve({scope:'live',sessions:[]}):new Promise((resolve,reject)=>{window.resolveSessions=response=>resolve({scope:'stored',...response});window.rejectSessions=reject})):Promise.resolve({projects:[]});window.mountRecent('route')})
+ await page.evaluate(()=>{window.sessionRequests=[];window.activityRequests=0;window.fixtureRequest=(_route,method,params)=>method==='session.list'?(window.sessionRequests.push(params),new Promise((resolve,reject)=>{window.resolveSessions=resolve;window.rejectSessions=reject})):Promise.resolve({projects:[]});window.mountRecent('route')})
  const list=page.locator('[data-recent-list]'),bubble=page.locator('[data-bubble]'),rows=page.locator('[data-recent-row]'),more=page.locator('[data-recent-more]'),all=page.locator('[data-completion-read-all]'),cue=page.locator('[data-recent-scroll-cue]'),thumb=page.locator('[data-recent-scroll-thumb]')
  const release=(n,cron=0)=>page.evaluate(({n,cron})=>{const resolve=window.resolveSessions;window.resolveSessions=null;resolve({sessions:[...Array.from({length:cron},(_,i)=>({id:'cron'+i,title:'Hidden cron '+i,source:'cron'})),...Array.from({length:n},(_,i)=>({id:'id'+i,title:'Session '+i,last_active:n-i}))]})},{n,cron})
  const bottom=()=>list.evaluate(el=>{el.scrollTop=el.scrollHeight;return el.scrollTop})
@@ -115,7 +115,7 @@ try{
  assert.equal((await geometry()).list,260);assert.equal(await list.evaluate(el=>el.scrollTop),0)
  assert.equal(await more.count(),0)
  assert.ok(performance.now()-started<15000,'fixture ends before the automatic poll')
- assert.deepEqual(await page.evaluate(()=>window.sessionRequests),[{limit:200,scope:'stored',picker:true},{limit:200,scope:'live',picker:true}],'the clicks issue no extra session.list RPCs')
+ assert.deepEqual(await page.evaluate(()=>window.sessionRequests),[{profile:await page.evaluate(()=>window.sessionRequests[0].profile),limit:500}],'the clicks issue no extra list reads')
  assert.equal(await page.evaluate(()=>window.activityRequests),0,'recent rendering makes no plugin REST request')
  console.log('PASS centered loading, configured reserves, bottom-only +10 batches without fetch or scroll jump, inner scrolling, footer, no 200-item notice, short viewport')
 }finally{await browser.close()}

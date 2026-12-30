@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {SourceTextModule,SyntheticModule} from 'node:vm'
 import {createPopoverFixture} from './popover-fixture.mjs'
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 
 const require=createRequire(process.env.HERMES_CHECKOUT+'/package.json')
 const React=require('react'),{createRoot}=require('react-dom/client'),{JSDOM}=require('jsdom'),jsx=require('react/jsx-runtime'),{useQuery,useQueryClient,QueryClient,QueryClientProvider}=require('@tanstack/react-query')
@@ -35,6 +36,7 @@ export async function railFixture({names=['alpha','beta'],status,completion,comp
   if(method==='projects.tree')return {projects:[]}
   return {sessions:[]}
  },openSession:async()=>{},...(events?{onEvent}:{})}
+ host.listPersistedSessions=persistedSessionsFixture(host)
  const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}}),useValue=a=>React.useSyncExternalStore(a.subscribe,a.get,a.get)
  const sdk={host,useValue,useQuery,useQueryClient,gatewayActivationEpoch:epoch.get,useGatewayActivationEpoch:()=>useValue(epoch),...createPopoverFixture(React),...sdkExtras?.(React,client,host)}
  const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8')+exports)

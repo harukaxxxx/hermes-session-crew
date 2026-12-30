@@ -1,3 +1,4 @@
+import {persistedSessionsFixture} from './session-list-fixture.mjs'
 import {createPopoverFixture} from './popover-fixture.mjs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -9,6 +10,7 @@ const route={connectionId:'fixture',mode:'remote',profile:'beta',targetProfile:'
 const host={state:{connectionId:atom('fixture'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'beta'}]})},profileRoutes:async()=>[route],request:async()=>({}),requestProfile:async(r,m,p)=>{calls.push([r,m]);return m==='session.list'?{scope:p.scope,sessions:p.scope==='live'?[]:[{id:'s',title:'Session'}]}:{projects:[{id:'unrelated',label:'Unrelated',path:'/other',sessionIds:[],repos:[]}]}},ensureAgent:()=>activations++}
 const tag=t=>({children,...props})=>React.createElement(t,props,children)
 const sdk={host,useValue:a=>a.get(),useQuery,...createPopoverFixture(React),Dialog:({open,children})=>open?children:null,DialogContent:tag('section'),DialogHeader:tag('header'),DialogTitle:tag('h2'),DialogDescription:tag('p'),DialogFooter:tag('footer'),Input:tag('input'),Textarea:tag('textarea'),Button:tag('button'),Codicon:()=>null}
+host.listPersistedSessions=persistedSessionsFixture(host)
 const mod=new SourceTextModule(await readFile(new URL('../desktop/plugin.js',import.meta.url),'utf8'));await mod.link(async spec=>{const obj=spec==='@hermes/plugin-sdk'?sdk:spec==='react/jsx-runtime'?jsx:React;return new SyntheticModule(Object.keys(obj),function(){for(const [k,v] of Object.entries(obj))this.setExport(k,v)})});await mod.evaluate();let contribution;mod.namespace.default.register({register:c=>contribution=c});const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),root=createRoot(document.getElementById('root'))
 async function until(fn){const end=Date.now()+2500;while(Date.now()<end){await React.act(async()=>{await new Promise(r=>setTimeout(r,5))});if(fn())return}throw Error('timeout '+document.body.textContent)}
 await React.act(async()=>root.render(React.createElement(QueryClientProvider,{client},contribution.render())));await until(()=>document.querySelector('button'));await React.act(async()=>document.querySelector('button').click());await until(()=>document.body.textContent.includes('Session'));await React.act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Open project')).click());await until(()=>document.querySelector('button[aria-label="New project"]'))

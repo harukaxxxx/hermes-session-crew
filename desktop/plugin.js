@@ -181,7 +181,6 @@ const messages = {
       profilePartial: "Completion source unavailable for some profiles",
     },
     errors: {
-      liveSessionFormat: "Unsupported live session response format",
       responseFormat: "Unsupported response format",
       completionEventFormat: "Unsupported completion snapshot event format",
       completionSourceFormat: "Unsupported completion snapshot source format",
@@ -445,7 +444,6 @@ const messages = {
       profilePartial: "部分設定檔完成來源不可用",
     },
     errors: {
-      liveSessionFormat: "即時工作階段回應格式不支援",
       responseFormat: "回應格式不支援",
       completionEventFormat: "完成快照事件格式不支援",
       completionSourceFormat: "完成快照來源格式不支援",
@@ -586,35 +584,34 @@ async function recentData(owner,spawnPriority='background',botChat=false){
 }
 const BOT_CHAT_TITLE='Bot Chat'
 const recentTime=row=>[row.last_active_at,row.last_active,row.updated_at,row.started_at].find(t=>Number.isFinite(t)&&t>0)??null
+// The host's persisted read is the native sidebar's own source. The gateway's session.list feeds are not: they
+// drop an open session that has left the gateway's memory, as one last used in the iOS app does. The host reads
+// at most 500 rows, newest created first, before these internal kinds are dropped here.
+const internalSources=new Set(['a2a','acp','api_server','kanban','oneshot','push','subagent','tool','webhook']),RECENT_LIMIT=500
+async function persistedSessions(owner){
+ const data=await bounded(()=>{assertOwnerConnection(owner);return host.listPersistedSessions(owner.route,{profile:owner.route.targetProfile,limit:RECENT_LIMIT})},'listPersistedSessions')
+ // A profile whose store could not be read answers with an empty list and an error.
+ if(data?.errors?.length)throw Error(data.errors[0]?.error||english('errors.sessionFormat'))
+ if(!Array.isArray(data?.sessions))throw new LocalizedError('errors.sessionFormat')
+ return data.sessions.filter(x=>typeof x?.id==='string'&&x.id&&!x.hidden&&!x.archived&&!internalSources.has(x.source)&&(x.message_count!==0||x._voice_chat))
+}
 async function recentDataScoped(owner,spawnPriority,sameScope,botChat){
  const requireScope=()=>{if(!sameScope())throw new LocalizedError('errors.connectionChanged')}
- const list=async params=>{
-  requireScope()
-  const result=await requestOwner(owner,'session.list',params,spawnPriority,requireScope)
-  requireScope()
-  return result
- }
- // The canonical picker projection includes last_active_at in Unix seconds.
- // Independent reads share one round trip. Canonical Bot Chat is hidden from session.list; the public
- // exact-title lookup returns only it (never group-chat rows) and resolves its compression lineage to
- // the live tip. Its failure means no row.
- const [stored,live,titled]=await Promise.all([
-  list({limit:200,scope:'stored',picker:true}),
-  list({limit:200,scope:'live',picker:true}),
-  botChat?list({title:BOT_CHAT_TITLE}).catch(()=>null):null
+ requireScope()
+ // Canonical Bot Chat is hidden from every list; the public exact-title lookup returns only it (never
+ // group-chat rows) and resolves its compression lineage to the live tip. Its failure means no row.
+ const [sessions,titled]=await Promise.all([
+  persistedSessions(owner),
+  botChat?requestOwner(owner,'session.list',{title:BOT_CHAT_TITLE},spawnPriority,requireScope).catch(()=>null):null
  ])
- if(stored?.error)throw stored.error
- if(stored?.scope!=='stored'||!Array.isArray(stored.sessions))throw new LocalizedError('errors.sessionFormat')
- if(live?.error||live?.scope!=='live'||!Array.isArray(live.sessions))throw new LocalizedError('errors.liveSessionFormat')
- const seen=new Map(),unique=[]
- for(const x of [...live.sessions,...stored.sessions]){if(typeof x?.id!=='string'||!x.id)continue;const source=typeof x.source==='string'&&x.source?x.source:null,previous=seen.get(x.id),time=recentTime(x);if(previous){if(previous.source!==source)previous.sourceConflict=true;previous.pinned??=x.pinned;previous.time=Math.max(previous.time??0,time??0)||null}else{const entry={...x,source,sourceConflict:false,time};seen.set(x.id,entry);unique.push(entry)}}
- if(!titled?.error&&Array.isArray(titled?.sessions)){
-  for(const x of titled.sessions){if(x?.title!==BOT_CHAT_TITLE||typeof x.id!=='string'||!x.id)continue;const id=typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,previous=seen.get(id);if(previous){previous.botChat=true;continue}const entry={...x,id,source:typeof x.source==='string'&&x.source?x.source:null,sourceConflict:false,botChat:true,time:recentTime(x)};seen.set(id,entry);unique.push(entry)}
- }
- if(!sameScope())throw new LocalizedError('errors.connectionChanged')
+ requireScope()
+ const rows=new Map()
+ const add=(id,x,more)=>rows.set(id,{id,title:typeof x.title==='string'?x.title:'',source:typeof x.source==='string'&&x.source?x.source:null,...more,...(x.pinned===true?{pinned:true}:{}),last_activity_at:recentTime(x)})
+ // A compressed conversation is listed as its newest segment; its root is the id that stays.
+ for(const x of sessions){const id=x._lineage_root_id||x.id;if(!rows.has(id))add(id,x)}
+ if(!titled?.error&&Array.isArray(titled?.sessions))for(const x of titled.sessions)if(x?.title===BOT_CHAT_TITLE&&typeof x.id==='string'&&x.id)add(typeof x.resolved_id==='string'&&x.resolved_id?x.resolved_id:x.id,x,{botChat:true})
  // Untimed rows retain their relative native order; unread is independent.
- const rows=unique.sort((a,b)=>(b.time??0)-(a.time??0)).slice(0,200).map(x=>({id:x.id,title:typeof x.title==='string'?x.title:'',source:x.source,sourceConflict:x.sourceConflict,...(x.botChat===true?{botChat:true}:{}),...(x.pinned===true?{pinned:true}:{}),last_activity_at:x.time}))
- return {rows}
+ return {rows:[...rows.values()].sort((a,b)=>(b.last_activity_at??0)-(a.last_activity_at??0))}
 }
 async function projectData(owner,spawnPriority='background',beforeDispatch){
  const tree=await requestOwner(owner,'projects.tree',{session_limit:2000,preview_limit:1,...(storedProjectRoute(owner)?{profile:owner.route.targetProfile}:{})},spawnPriority,beforeDispatch)
@@ -936,7 +933,7 @@ const ownerRouteKey=owner=>{const route=owner?.route;return [owner?.connectionId
 // The trailing variant keeps the Bot Chat lookup out of the default query; off stays the historical key.
 const recentQueryKey=(scope,owner,botChat=false)=>['sessioncrew','recent',...scope,...ownerRouteKey(owner),botChat?'bot-chat':0]
 // Bot Chat rows come only from the canonical title lookup and follow showBotChat; group-chat rooms never list.
-const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?settings.showBotChat===true:row.sourceConflict||(settings.showCron||row.source!=='cron')&&row.source!=='bot_room'&&sourceVisible(row.source,settings.hiddenMessagingSources))
+const recentRows=(data,settings)=>data?.rows.filter(row=>row.botChat===true?settings.showBotChat===true:(settings.showCron||row.source!=='cron')&&row.source!=='bot_room'&&sourceVisible(row.source,settings.hiddenMessagingSources))
 // The host drops unobserved queries after five minutes and every activation starts new keys. Keep each
 // owner's last verified list outside the query cache so a bubble reopens with rows while it refreshes.
 const recentLast=new Map(),recentWarmAge=300000,recentWarmLimit=3
@@ -1987,8 +1984,8 @@ function useSessionMarks(rest,scope,{showCron,hiddenMessagingSources},subscribe)
   find:(owner,id)=>index.get(JSON.stringify([rowTarget(owner),id])),
   hasUnread:target=>marks.some(m=>m.profile===target&&visible(m)),
   canClear:owner=>{const target=rowTarget(owner);return ready&&marks.some(m=>m.profile===target&&m.unread)},
-  setLabel:(owner,row,label)=>change(rowTarget(owner),row.id,row.sourceConflict?null:row.source,{label}),
-  markUnread:(owner,row)=>setUnread(rowTarget(owner),row.id,row.sourceConflict?null:row.source,true),
+  setLabel:(owner,row,label)=>change(rowTarget(owner),row.id,row.source,{label}),
+  markUnread:(owner,row)=>setUnread(rowTarget(owner),row.id,row.source,true),
   clearAll:owner=>{const target=rowTarget(owner);return Promise.all(latest().filter(m=>m.profile===target&&m.unread).map(m=>setUnread(target,m.ids.at(-1),m.source,false)))}}
 }
 const composerLabelParts=['DropdownMenu','DropdownMenuContent','DropdownMenuItem','DropdownMenuTrigger','Codicon']
@@ -2630,7 +2627,7 @@ function useCompletion(storage,rest,{connection,profile,epoch:activation,generat
  const observedSources=data=>(data?.profiles||[]).flatMap(p=>data.version===3?p.events?.map(e=>e.source)??[]:p.status==='ok'?p.rows.map(r=>r.session_source):[])
  const observed=JSON.stringify(q.isError||q.fetchFailureCount?[]:observedSources(q.data))
  useEffect(()=>{const cache=queryClient?.getQueryCache();let live=true
-  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?observedSources(snapshot.state.data):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).filter(row=>!row.sourceConflict).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
+  const update=()=>{if(!live||!sameScope())return;const recent=cache?.findAll({queryKey:['sessioncrew','recent',connection,profile,activation,scopeGeneration]})||[],snapshot=cache?.find({queryKey:snapshotKey,exact:true});const snapshotSources=cache?(snapshot?.state.status==='success'&&!snapshot.state.fetchFailureCount?observedSources(snapshot.state.data):[]):JSON.parse(observed);const sources=[...snapshotSources,...recent.flatMap(query=>query.state.status==='success'&&!query.state.fetchFailureCount?(query.state.data?.rows||[]).map(row=>row.source):[])];preferences.observe([...new Set(sources.filter(s=>messagingSources.has(s)))].sort())}
   update();const unsubscribe=cache?.subscribe(update);return()=>{live=false;unsubscribe?.()}
  },[preferences,observed,state,queryClient])
  useEffect(()=>{let live=true

@@ -10,14 +10,13 @@ const {useQuery,QueryClient,QueryClientProvider}=require('@tanstack/react-query'
 const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'})
 globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
 const route={connectionId:'c',mode:'remote',profile:'alpha',targetProfile:'different-backend'},atom=v=>({get:()=>v})
-let calls=[],queries=new Map(),failList=false,legacy=false,opens=[]
-const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>{throw Error('must not fall back to active owner')},openSession:async(...args)=>opens.push(args),requestProfile:async(...args)=>{
- calls.push(args);const [,method,params]=args
- if(method==='session.list'){
-  if(failList)throw Error('fixture unavailable')
-  if(legacy&&params.scope)throw Error('invalid params for session.list: scope: Extra inputs are not permitted')
-  return {sessions:params.scope==='live'?[]:[{id:'x',title:'Owner session'}],...(!legacy?{scope:params.scope}:{})}
- }
+let calls=[],lists=[],queries=new Map(),failList=false,opens=[]
+const host={state:{connectionId:atom('c'),gatewayProfile:atom('alpha')},profiles:{list:async()=>({profiles:[{name:'alpha'}]})},profileRoutes:async()=>[route],request:async()=>{throw Error('must not fall back to active owner')},openSession:async(...args)=>opens.push(args),listPersistedSessions:async(...args)=>{
+ lists.push(args)
+ if(failList)throw Error('fixture unavailable')
+ return {sessions:[{id:'x',title:'Owner session'}]}
+},requestProfile:async(...args)=>{
+ calls.push(args);const [,method]=args
  if(method==='session.create')return {stored_session_id:'new'}
  return {projects:[]}
 }}
@@ -33,20 +32,18 @@ try{
  await until(()=>document.querySelector('button'))
  await React.act(async()=>document.querySelector('button').click())
  await until(()=>document.body.textContent.includes('Owner session'))
- assertPriority('session.list','foreground')
+ // The list reads the store without waking the owner's gateway, so it has no priority to carry.
+ assert.deepEqual(lists,[[route,{profile:'different-backend',limit:500}]]);assertPriority('projects.tree','background')
  const recent=queries.get('recent');assert.equal(recent.refetchInterval,15000);assert.equal(recent.refetchOnWindowFocus,true)
- calls=[];await recent.queryFn();assertPriority('session.list','background')
- calls=[];await recent.queryFn();assertPriority('session.list','background')
- // A rejected scoped request must not be retried unscoped.
- calls=[];legacy=true;await assert.rejects(recent.queryFn(),/Extra inputs/);assertPriority('session.list','background');assert.deepEqual(calls.filter(c=>c[1]==='session.list').map(c=>c[2].scope),['stored','live']);legacy=false
- failList=true;await React.act(async()=>client.refetchQueries({queryKey:['sessioncrew','recent']}))
+ calls=[];lists=[];await recent.queryFn();assert.equal(lists.length,1);assert.deepEqual(calls,[],'a scheduled list refresh sends no gateway request')
+ failList=true;lists=[];await assert.rejects(recent.queryFn(),/fixture unavailable/);assert.equal(lists.length,1,'a failed read is not retried')
+ await React.act(async()=>client.refetchQueries({queryKey:['sessioncrew','recent']}))
  await until(()=>document.body.textContent.includes('fixture unavailable'))
  failList=false;calls=[]
  await React.act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Retry').click())
- await until(()=>document.body.textContent.includes('Owner session'));assertPriority('session.list','foreground')
- calls=[];await queries.get('recent').queryFn();assertPriority('session.list','background')
+ await until(()=>document.body.textContent.includes('Owner session'))
  calls=[];await queries.get('projects').queryFn();assertPriority('projects.tree','background')
  calls=[];await React.act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Quick create')).click())
  await until(()=>opens.length===1);assertPriority('session.create','foreground');assert.deepEqual(opens,[['new',{route,intent:'in-place'}]])
- console.log('PASS direct open/retry/create foreground; scheduled/focus/fallback reads background; exact owner route preserved')
+ console.log('PASS create foreground, project reads background, list reads the store only; exact owner route preserved')
 }finally{await React.act(async()=>root.unmount());client.clear();dom.window.close()}
