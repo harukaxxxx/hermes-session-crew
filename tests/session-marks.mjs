@@ -96,7 +96,10 @@ async function scenario(name,run,setup){
   // One strip per composer, the way the host scopes them.
   composers:(...ids)=>{strips=ids;return f.mount(...ids.map((id,i)=>createElement(Composer.Provider,{key:i,value:{sessionId:id&&'run-'+id,storedSessionId:id}},createElement('section',{'data-strip':i},f.composer.render()))))},
   strip:(i=0)=>document.querySelector(`[data-strip="${i}"]`),
-  stripMenu:async(i=0)=>{await act(async()=>f.strip(i).querySelector('button').click());assert.ok(document.querySelector('[role=menu]'),'strip menu opens')},
+  chips:(i=0)=>[...f.strip(i).querySelectorAll('button')].map(x=>x.textContent),
+  // The chosen label, null for none, undefined without a strip.
+  tag:(i=0)=>f.chips(i).length?f.strip(i).querySelector('[aria-pressed=true]')?.textContent??null:undefined,
+  toggle:async(text,i=0)=>{const chip=[...f.strip(i).querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(chip,text+' chip');await act(async()=>chip.click())},
   // The label editor.
   editor:()=>document.querySelector('[data-label-settings]'),
   labelRow:id=>document.querySelector(`[data-label-row="${id}"]`),
@@ -328,50 +331,49 @@ await scenario('Bot Chat items',async f=>{
 })
 
 await scenario('composer label and list share one state',async f=>{
- await f.focus('alpha','one');await f.composers('one','two');await f.open('alpha');await until(()=>f.strip(1).textContent==='Done')
- assert.equal(f.strip(0).textContent,'Session label')
- await f.stripMenu();assert.deepEqual(f.items().map(x=>[x.textContent,x.getAttribute('aria-checked')]),[['Doing','false'],['To reply','false'],['Done','false']])
- let release;postGate=new Promise(r=>{release=r});await f.pick('To reply')
- assert.equal(f.strip(0).textContent,'To reply');assert.equal(f.label('One'),'To reply','the list paints before the reply');assert.equal(f.strip(1).textContent,'Done','another composer keeps its own')
+ await f.focus('alpha','one');await f.composers('one','two');await f.open('alpha');await until(()=>f.tag(1)==='Done')
+ assert.equal(f.tag(0),null)
+ assert.deepEqual(f.chips(),['Doing','To reply','Done'],'every label is laid out')
+ let release;postGate=new Promise(r=>{release=r});await f.toggle('To reply')
+ assert.equal(f.tag(0),'To reply');assert.equal(f.label('One'),'To reply','the list paints before the reply');assert.equal(f.tag(1),'Done','another composer keeps its own')
  // A poll that began before the reply belongs to the rail or the strip; neither may undo the change.
  let read;gate=new Promise(r=>{read=r});const poll=f.client.refetchQueries({queryKey:['sessioncrew','session-marks'],type:'active'});await f.settle()
  await act(async()=>release());postGate=null;await f.settle();gate=null;await act(async()=>read());await poll;await f.settle()
- assert.equal(f.strip(0).textContent,'To reply');assert.equal(f.label('One'),'To reply')
- assert.equal(f.strip(0).querySelector('button').getAttribute('aria-label'),'Label: To reply')
- await f.choose('Two','Doing');await until(()=>f.strip(1).textContent==='Doing')
- await f.stripMenu();await f.pick('To reply');await until(()=>f.label('One')===null&&posts.length===3);assert.equal(f.strip(0).textContent,'Session label')
+ assert.equal(f.tag(0),'To reply');assert.equal(f.label('One'),'To reply')
+ await f.choose('Two','Doing');await until(()=>f.tag(1)==='Doing')
+ await f.toggle('To reply');await until(()=>f.label('One')===null&&posts.length===3);assert.equal(f.tag(0),null)
  assert.deepEqual(posts,[{session_id:'one',label:'needs_reply'},{session_id:'two',label:'in_progress'},{session_id:'one',label:null}]);assert.deepEqual(mutations,[])
 },()=>stored.set('two',sent('two',{label:'done'})))
 
 await scenario('composer label without a known owner',async f=>{
  await f.composers('b-one');await f.open('beta');await until(()=>f.row('Beta one'))
  let release;postGate=new Promise(r=>{release=r})
- await f.stripMenu();await f.pick('Doing');await f.stripMenu();await f.pick('Done');assert.equal(f.strip().textContent,'Done')
- await act(async()=>release());postGate=null;await until(()=>f.label('Beta one')==='Done'&&posts.length===2);await f.settle();assert.equal(f.strip().textContent,'Done')
- await f.stripMenu();await f.pick('Done');await until(()=>f.label('Beta one')===null);assert.equal(f.strip().textContent,'Session label');assert.equal(stored.size,0)
- await f.refresh('session-marks');assert.equal(f.strip().textContent,'Session label')
+ await f.toggle('Doing');await f.toggle('Done');assert.equal(f.tag(),'Done')
+ await act(async()=>release());postGate=null;await until(()=>f.label('Beta one')==='Done'&&posts.length===2);await f.settle();assert.equal(f.tag(),'Done')
+ await f.toggle('Done');await until(()=>f.label('Beta one')===null);assert.equal(f.tag(),null);assert.equal(stored.size,0)
+ await f.refresh('session-marks');assert.equal(f.tag(),null)
 })
 
 await scenario('composer label belongs to the focused owner, then follows its session',async f=>{
  await f.focus('alpha','one');await f.composers('one');await f.settle()
- assert.equal(f.strip().textContent,'Session label','the same id in another profile is not this session')
- await f.focus('alpha','two');await f.settle();assert.equal(f.strip().textContent,'Session label','the owner is kept when the focus moves away')
- await f.composers('two');await until(()=>f.strip().textContent==='To reply')
+ assert.equal(f.tag(),null,'the same id in another profile is not this session')
+ await f.focus('alpha','two');await f.settle();assert.equal(f.tag(),null,'the owner is kept when the focus moves away')
+ await f.composers('two');await until(()=>f.tag()==='To reply')
  stored.set('two',sent('two',{ids:['two','two-next'],label:'needs_reply'}))
- await f.composers('two-next');await until(()=>f.strip().textContent==='To reply')
+ await f.composers('two-next');await until(()=>f.tag()==='To reply')
 },()=>{stored.set('beta-copy',sent('one',{profile:'beta',label:'done'}));stored.set('two',sent('two',{label:'needs_reply'}))})
 
 await scenario('composer label on a draft, while loading, and on another connection',async f=>{
  await f.composers(null);await f.settle();assert.equal(f.strip().innerHTML,'','a new draft has no strip')
  await f.focus('alpha','one');assert.equal(f.strip().textContent,'');assert.equal(f.strip().children.length,1,'the row is held while the session loads')
- await f.composers('one');await until(()=>f.strip().textContent==='Session label')
+ await f.composers('one');await until(()=>f.tag()===null)
  await act(async()=>{f.state.focusedSessionOwner.set({connectionId:'elsewhere',profile:'alpha'})});assert.equal(f.strip().innerHTML,'')
 })
 
 await scenario('composer label failure',async f=>{
- await f.focus('alpha','one');await f.composers('one');await until(()=>f.strip().textContent==='Session label')
- postError=Error('store full');await f.stripMenu();await f.pick('Done');await until(()=>notices.length)
- assert.deepEqual(notices,[{kind:'error',message:'Could not save the label: store full'}]);await until(()=>f.strip().textContent==='Session label')
+ await f.focus('alpha','one');await f.composers('one');await until(()=>f.tag()===null)
+ postError=Error('store full');await f.toggle('Done');await until(()=>notices.length)
+ assert.deepEqual(notices,[{kind:'error',message:'Could not save the label: store full'}]);await until(()=>f.tag()===null)
 })
 
 await scenario('composer label without the backend',async f=>{
@@ -398,14 +400,14 @@ await scenario('rename and recolour show everywhere at once',async f=>{
  assert.deepEqual(f.names(),['Doing','To reply','Done']);assert.equal(f.editor().querySelector('[data-label-note]'),null)
  let release;labelGate=new Promise(r=>{release=r})
  await f.type('needs_reply','  Ask me ');await f.key('needs_reply','Enter')
- for(const text of [f.label('One'),f.strip().textContent])assert.equal(text,'Ask me','painted before the reply')
+ for(const text of [f.label('One'),f.tag()])assert.equal(text,'Ask me','painted before the reply')
  assert.deepEqual(f.filters(),['Ask me1'])
  await f.color('needs_reply','blue')
- assert.match(dotStyle(f.item('One').querySelector('[data-session-label]')),/--ui-blue/);assert.match(dotStyle(f.strip()),/--ui-blue/);assert.match(dotStyle(document.querySelector('[data-label-filter]')),/--ui-blue/)
+ assert.match(dotStyle(f.item('One').querySelector('[data-session-label]')),/--ui-blue/);assert.match(dotStyle(f.strip().querySelector('[aria-pressed=true]')),/--ui-blue/);assert.match(dotStyle(document.querySelector('[data-label-filter]')),/--ui-blue/)
  await act(async()=>release());labelGate=null;await until(()=>labelPosts.length===2);await f.settle()
  assert.deepEqual(labelPosts,[{id:'needs_reply',label:{name:'Ask me'}},{id:'needs_reply',label:{color:'blue'}}],'only the changed field is sent')
  await f.menu('One');assert.deepEqual(f.items().slice(0,3).map(x=>x.textContent),['Doing','Ask me','Done']);await f.pick('Done')
- await until(()=>f.label('One')==='Done');await f.stripMenu();assert.deepEqual(f.items().map(x=>x.textContent),['Doing','Ask me','Done'])
+ await until(()=>f.label('One')==='Done');assert.deepEqual(f.chips(),['Doing','Ask me','Done'])
  await f.refresh('session-marks');assert.deepEqual(f.names(),['Doing','Ask me','Done']);assert.equal(labels[0].name,null,'an untouched built-in keeps its null name')
 },()=>stored.set('one',sent('one',{label:'needs_reply'})))
 
@@ -433,7 +435,7 @@ await scenario('remove: at once when unused, after a question otherwise',async f
 },()=>{stored.set('one',sent('one',{label:'done',unread:true}));stored.set('two',sent('two',{label:'done'}))})
 
 await scenario('an unknown label id reads as no label but keeps unread',async f=>{
- await f.composers('one');await f.open('alpha');await until(()=>f.dot('One')&&f.avatarDot('alpha'));assert.equal(f.label('One'),null);assert.equal(f.strip().textContent,'Session label');assert.deepEqual(f.filters(),[])
+ await f.composers('one');await f.open('alpha');await until(()=>f.dot('One')&&f.avatarDot('alpha'));assert.equal(f.label('One'),null);assert.equal(f.tag(),null);assert.deepEqual(f.filters(),[])
  await f.menu('One');assert.equal(document.querySelectorAll('[role=menu] [aria-checked=true]').length,0);await f.pick('Doing');await until(()=>f.label('One')==='Doing');assert.ok(f.dot('One'))
 },()=>stored.set('one',sent('one',{label:'gone',unread:true})))
 
@@ -476,7 +478,7 @@ await scenario('names: blank, Escape, unchanged, leaving the field and IME',asyn
 await scenario('empty list',async f=>{
  await f.focus('alpha','one');await f.composers('one');await f.open('alpha');await f.editing();await f.settle();assert.equal(f.strip().innerHTML,'');assert.deepEqual(f.filters(),[]);await f.menu('One')
  assert.deepEqual([...document.querySelector('[role=menu]').children].map(x=>x.tagName==='HR'?'-':x.textContent),['Rename','Pin','Mark as unread','Copy ID','-','Branch','-','Delete']);await f.pick('Copy ID')
- const id=await f.add();await f.type(id,'First');await f.key(id,'Enter');await until(()=>f.strip().textContent==='Session label')
+ const id=await f.add();await f.type(id,'First');await f.key(id,'Enter');await until(()=>f.tag()===null)
 },()=>{labels=[]})
 
 await scenario('ten labels are the limit',async f=>{
@@ -560,10 +562,10 @@ await scenario('an auto that is not a boolean counts as off',async f=>{
 },()=>{labels=builtIns().map((l,i)=>({...l,auto:['yes',1,null][i]}))})
 
 for(const events of ['context',true])await scenario('a pushed mark shows without the poll: '+(events===true?'host':'plugin')+' events',async f=>{
- const alone=f.listeners(marksChanged);await f.composers('one','two','three');assert.equal(f.listeners(marksChanged),alone+3);await f.open('alpha');await until(()=>f.strip().textContent==='Session label');await f.settle()
+ const alone=f.listeners(marksChanged);await f.composers('one','two','three');assert.equal(f.listeners(marksChanged),alone+3);await f.open('alpha');await until(()=>f.tag()===null);await f.settle()
  stored.set('one',sent('one',{label:'in_progress'}));let before=f.reads()
  await f.push({connectionId:'elsewhere'});await f.wait(360);assert.equal(f.reads(),before,'another connection is ignored');assert.equal(f.label('One'),null)
- await f.push({connectionId:'conn'});await until(()=>f.label('One')==='Doing');assert.equal(f.strip().textContent,'Doing');await f.wait(360);assert.equal(f.reads(),before+1,'one refetch for every reader')
+ await f.push({connectionId:'conn'});await until(()=>f.label('One')==='Doing');assert.equal(f.tag(),'Doing');await f.wait(360);assert.equal(f.reads(),before+1,'one refetch for every reader')
  for(let i=0;i<5;i++)await f.push();await f.wait(400);assert.equal(f.reads(),before+2,'a burst is one refetch')
  // The gateway moves to another scope while the refetch waits.
  before=f.reads();await f.push();await act(async()=>f.epoch.set(2));await f.settle();const moved=f.reads();await f.wait(360);assert.equal(f.reads(),moved,'nothing for the scope that was left');assert.ok(moved>before)
@@ -574,15 +576,15 @@ await scenario('a pushed refetch cannot undo a newer change',async f=>{
  await f.focus('alpha','one');await f.composers('one');await f.open('alpha');await until(()=>f.label('One')==='Doing');await f.editing()
  let release;gate=new Promise(r=>{release=r});stored.set('two',sent('two',{label:'in_progress'}));const before=f.reads()
  await f.push();await until(()=>f.reads()===before+1);await f.choose('One','Done');await f.press(f.auto());await until(()=>posts.length===1&&labelPosts.length===1);await f.settle()
- gate=null;await act(async()=>release());await until(()=>f.label('Two')==='Doing');assert.equal(f.label('One'),'Done');assert.equal(f.strip().textContent,'Done');assert.equal(f.chosen(),'in_progress')
+ gate=null;await act(async()=>release());await until(()=>f.label('Two')==='Doing');assert.equal(f.label('One'),'Done');assert.equal(f.tag(),'Done');assert.equal(f.chosen(),'in_progress')
  // The user changes it again after the event but before its refetch, and the write is still open.
  postGate=new Promise(r=>{release=r});await f.push();await f.choose('One','To reply');await f.wait(400);assert.equal(f.label('One'),'To reply');await act(async()=>release());postGate=null;await f.settle();assert.equal(f.label('One'),'To reply');await f.refresh('session-marks');assert.equal(f.label('One'),'To reply')
 },()=>{hostEvents='context';stored.set('one',sent('one',{label:'in_progress'}))})
 
 await scenario('a host without events keeps the poll',async f=>{
- await f.composers('one');await until(()=>f.strip().textContent==='Session label');assert.equal(f.listeners(marksChanged),0)
+ await f.composers('one');await until(()=>f.tag()===null);assert.equal(f.listeners(marksChanged),0)
  const [query]=f.client.getQueryCache().findAll({queryKey:['sessioncrew','session-marks'],type:'active'});assert.equal(query.options.refetchInterval,30000)
- stored.set('one',sent('one',{label:'done'}));await f.refresh('session-marks');await until(()=>f.strip().textContent==='Done')
+ stored.set('one',sent('one',{label:'done'}));await f.refresh('session-marks');await until(()=>f.tag()==='Done')
 })
 
 await scenario('automatic label locales',async f=>{

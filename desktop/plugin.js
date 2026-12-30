@@ -1111,10 +1111,10 @@ function Recent({owner,phase,retryRoutes,onOpened,completion,projection,protocol
 }
 const labelText={display:'inline-flex',alignItems:'center',gap:4,whiteSpace:'nowrap'}
 const labelDot=(color,size)=>jsx('span',{'aria-hidden':true,style:{flex:'none',width:size,height:size,borderRadius:'50%',background:color}})
-// Names give way to dot and count when they do not fit, and a strip still too long scrolls. The full
-// width is only known while names are shown, so new content renders with them and is measured before paint.
-function LabelFilters({items,active,onPick}){
- const tr=useTranslator(),strip=useRef(null),[size,setSize]=useState({}),content=JSON.stringify(items.map(x=>[x.id,x.name,x.count]))
+// Whether a strip needs its compact form. The full width is only known while the full form is shown, so
+// new content renders in full and is measured before paint.
+function useCompact(strip,content){
+ const [size,setSize]=useState({})
  const compact=size.content===content&&size.need>size.room
  React.useLayoutEffect(()=>{
   const el=strip.current
@@ -1127,6 +1127,11 @@ function LabelFilters({items,active,onPick}){
   const observer=new ResizeObserver(measure);for(const x of [el,...el.children])observer.observe(x)
   return()=>observer.disconnect()
  },[content])
+ return compact
+}
+// Names give way to dot and count when they do not fit, and a strip still too long scrolls.
+function LabelFilters({items,active,onPick}){
+ const tr=useTranslator(),strip=useRef(null),compact=useCompact(strip,JSON.stringify(items.map(x=>[x.id,x.name,x.count])))
  return jsx('div',{'data-label-filters':true,'data-compact':compact||undefined,ref:strip,onWheel:e=>{if(!e.deltaX)e.currentTarget.scrollLeft+=e.deltaY},style:{display:'flex',alignItems:'center',gap:2,height:'100%',minWidth:0,flex:'1 1 auto',margin:'0 4px 0 6px',overflowX:'auto',overflowY:'hidden',scrollbarWidth:'none'},children:items.map(({id,color,name,count},i)=>{
   const hint=tr('session.showLabel',name,count),pressed=id===active
   return jsxs('button',{'data-label-filter':id,type:'button','aria-pressed':pressed,'aria-label':hint,title:hint,onFocus:e=>e.currentTarget.scrollIntoView?.({block:'nearest',inline:'nearest'}),onClick:()=>onPick(pressed?null:id),style:{...labelText,gap:3,flex:'none',height:'100%',maxHeight:18,marginLeft:i?0:'auto',padding:'0 3px',border:0,borderRadius:5,outlineOffset:-2,fontSize:10,lineHeight:'12px',cursor:'pointer',color:pressed?'var(--ui-text-primary)':'var(--ui-text-secondary)',background:pressed?'var(--ui-control-active-background)':'transparent'},children:[labelDot(color,6),compact?null:name,jsx('span',{children:count})]},id)
@@ -1990,8 +1995,23 @@ function useSessionMarks(rest,scope,{showCron,hiddenMessagingSources},subscribe)
 }
 const composerLabelParts=['DropdownMenu','DropdownMenuContent','DropdownMenuItem','DropdownMenuTrigger','Codicon']
 // Balances the gap to the host's divider above with the taller empty line of the input below, which the
-// row overlaps by the negative margin; it is only as wide as its button, so the input stays clickable.
-const composerLabelRow={display:'flex',alignItems:'center',alignSelf:'flex-start',position:'relative',zIndex:1,boxSizing:'border-box',height:26,flex:'none',minWidth:0,margin:'0 0 -3px',padding:'6px 2px 0'}
+// row overlaps by the negative margin; only its buttons take the pointer, so the input stays clickable.
+const composerLabelRow={display:'flex',alignItems:'center',gap:4,position:'relative',zIndex:1,boxSizing:'border-box',height:26,flex:'none',minWidth:0,margin:'0 2px -3px',padding:'6px 0 0',pointerEvents:'none'}
+const composerLabelButton={...labelText,flex:'none',height:20,padding:'0 7px',border:0,borderRadius:6,cursor:'pointer',pointerEvents:'auto',fontSize:11,lineHeight:'20px'}
+const tint=(color,percent)=>`color-mix(in srgb, ${color} ${percent}%, transparent)`
+// Every label as a toggle, gray until chosen; one menu button when they do not fit side by side.
+function ComposerLabels({labels,label,choose}){
+ const tr=useTranslator(),strip=useRef(null),compact=useCompact(strip,JSON.stringify(labels.map(l=>[l.id,labelName(tr,l)]))),text=label&&labelName(tr,label)
+ const item=(key,text,icon,disabled,act,extra,end)=>jsxs(sdk.DropdownMenuItem,{...extra,disabled,onSelect:()=>act(),children:[icon,text,end]},key)
+ return jsx('div',{ref:strip,role:'group','aria-label':tr('session.addLabel'),'data-composer-label':label?.id??'','data-compact':compact||undefined,style:composerLabelRow,children:compact?jsxs(sdk.DropdownMenu,{modal:false,children:[
+  jsx(sdk.DropdownMenuTrigger,{asChild:true,children:jsxs('button',{type:'button','aria-label':label?tr('session.currentLabel',text):undefined,style:{...composerLabelButton,background:'transparent',color:label?'var(--ui-text-secondary)':'var(--ui-text-tertiary, var(--ui-text-secondary))'},children:[label?labelDot(labelColor(label.color),7):jsx(sdk.Codicon,{name:'tag',size:'0.75rem','aria-hidden':true}),text??tr('session.addLabel')]})}),
+  jsx(sdk.DropdownMenuContent,{side:'top',align:'start','aria-label':tr('session.addLabel'),children:labelItems(tr,item,labels,label?.id,false,(_,next)=>choose(next))})
+ ]}):labels.map(l=>{
+  const pressed=l.id===label?.id,color=pressed?labelColor(l.color):labelColors.gray
+  // The press leaves the focus, and so the caret of a draft, where it is.
+  return jsxs('button',{type:'button','data-composer-label-option':l.id,'aria-pressed':pressed,onMouseDown:e=>e.preventDefault(),onClick:()=>choose(pressed?null:l.id),style:{...composerLabelButton,background:tint(color,pressed?20:10),boxShadow:pressed?`inset 0 0 0 1px ${tint(color,50)}`:'none',color:pressed?'var(--ui-text-primary)':'var(--ui-text-secondary)'},children:[labelDot(pressed?color:tint(color,60),7),labelName(tr,l)]},l.id)
+ })})
+}
 // The label of the session this composer belongs to, in the strip above its input.
 function ComposerLabel({rest,subscribe}){
  const tr=useTranslator(),id=sdk.useComposerSession().storedSessionId,[focusedId,focusedOwner]=useFocusedSession()
@@ -2006,13 +2026,9 @@ function ComposerLabel({rest,subscribe}){
  if(ready&&!labels.length)return null
  // Holds the row while a session loads, so the composer does not jump. A new draft has nothing to label.
  if(!id||!ready)return id||focusedId?jsx('div',{'aria-hidden':true,style:composerLabelRow}):null
- const target=owner?targetOf(owner):null,found=marks.filter(m=>isMarkOf(m,target,id)),label=found.length===1?labels.find(l=>l.id===found[0].label):null,text=label&&labelName(tr,label)
- const choose=(_,next)=>void change(target,id,null,{label:next}).catch(error=>host.notify?.({kind:'error',message:tr('session.labelFailure',errorMessage(error,tr)||tr('errors.unknown'))}))
- const item=(key,text,icon,disabled,act,extra,end)=>jsxs(sdk.DropdownMenuItem,{...extra,disabled,onSelect:()=>act(),children:[icon,text,end]},key)
- return jsx('div',{'data-composer-label':label?.id??'',style:composerLabelRow,children:jsxs(sdk.DropdownMenu,{modal:false,children:[
-  jsx(sdk.DropdownMenuTrigger,{asChild:true,children:jsxs('button',{type:'button','aria-label':label?tr('session.currentLabel',text):undefined,style:{...labelText,height:20,padding:'0 6px',border:0,borderRadius:6,background:'transparent',cursor:'pointer',fontSize:11,lineHeight:'20px',color:label?'var(--ui-text-secondary)':'var(--ui-text-tertiary, var(--ui-text-secondary))'},children:[label?labelDot(labelColor(label.color),7):jsx(sdk.Codicon,{name:'tag',size:'0.75rem','aria-hidden':true}),text??tr('session.addLabel')]})}),
-  jsx(sdk.DropdownMenuContent,{side:'top',align:'start','aria-label':tr('session.addLabel'),children:labelItems(tr,item,labels,label?.id,false,choose)})
- ]})})
+ const target=owner?targetOf(owner):null,found=marks.filter(m=>isMarkOf(m,target,id)),label=found.length===1?labels.find(l=>l.id===found[0].label):null
+ const choose=next=>void change(target,id,null,{label:next}).catch(error=>host.notify?.({kind:'error',message:tr('session.labelFailure',errorMessage(error,tr)||tr('errors.unknown'))}))
+ return jsx(ComposerLabels,{labels,label,choose})
 }
 const statusSources=['gateway','turns','prompts','children','background']
 function normalizeStatusEvidence(row,started){

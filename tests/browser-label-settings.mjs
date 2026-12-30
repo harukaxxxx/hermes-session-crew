@@ -48,7 +48,7 @@ async function openPage(query,{locale='zh-hant',width=1200,height=760,labels=bui
  if(query.startsWith('settings'))await page.evaluate(()=>{const sheet=document.styleSheets[0];if(!sheet.cssRules[0].cssText.includes('--ui-success'))throw Error('fixture tokens moved');sheet.deleteRule(0)})
  if(!light)await page.evaluate(()=>document.documentElement.style.setProperty('--theme-foreground','#f5f5f5'))
  const editor=page.locator('[data-label-settings]')
- const ui={page,editor,add:editor.locator('[data-label-add]'),alert:editor.getByRole('alert'),menu:page.getByRole('menu'),strip:page.locator('[data-composer-label]'),bubble:page.locator('[data-slot="popover-content"]').first(),filters:page.locator('[data-label-filters]'),
+ const ui={page,editor,add:editor.locator('[data-label-add]'),alert:editor.getByRole('alert'),menu:page.getByRole('menu'),strip:page.locator('[data-composer-label]'),tag:page.locator('[data-composer-label] [aria-pressed=true]'),bubble:page.locator('[data-slot="popover-content"]').first(),filters:page.locator('[data-label-filters]'),
   row:id=>editor.locator(`[data-label-row="${id}"]`),field:id=>ui.row(id).locator('input'),swatch:id=>ui.row(id).locator('button').first(),trash:id=>ui.row(id).locator('input + button'),
   auto:editor.getByRole('switch'),choice:editor.getByRole('radiogroup'),radio:id=>editor.locator(`[role=radio][data-auto-label="${id}"]`),note:editor.locator('[data-label-note]'),
   draft:editor.locator('[data-label-draft]'),posts:()=>page.evaluate(()=>window.posts),
@@ -72,7 +72,7 @@ const overflow=page=>page.evaluate(()=>{const e=document.querySelector('[data-fi
 try{
  // By mouse, with the composer strip in view.
  const ui=await openPage('settings&composer=portal',{marks:{id0:'needs_reply',id1:'done',id2:'done'}}),{page}=ui
- await ui.swatch('needs_reply').waitFor();assert.equal(await ui.strip.textContent(),'待回覆')
+ await ui.swatch('needs_reply').waitFor();assert.equal(await ui.tag.textContent(),'待回覆')
  const heads=await page.locator('[data-fixture-settings] div').evaluateAll(all=>all.filter(e=>!e.children.length&&['近期工作階段','對話標籤','訊息平台'].includes(e.textContent)).map(e=>{const s=getComputedStyle(e);return [e.textContent,s.fontSize,s.fontWeight]}))
  assert.deepEqual(heads,[['近期工作階段','13px','600'],['對話標籤','13px','600'],['訊息平台','13px','600']],'place and title style')
  for(const icon of ['trash','add'])assert.notEqual(await ui.editor.locator('.codicon-'+icon).first().evaluate(e=>getComputedStyle(e,'::before').content),'none',icon)
@@ -83,8 +83,8 @@ try{
  const [field,colorsBox]=await boxes(ui.field('needs_reply'),palette);assert.ok(colorsBox.y>=field.y+field.height,'the palette opens below the row')
  assert.equal(new Set(await palette.locator('span').evaluateAll(all=>all.map(e=>getComputedStyle(e).backgroundColor))).size,9,'nine different colours');await ui.shot('palette')
  await palette.getByRole('button',{name:'藍色'}).click();await palette.waitFor({state:'detached'})
- const blue=await paint(ui.swatch('needs_reply').locator('span'));await page.waitForFunction(c=>getComputedStyle(document.querySelector('[data-composer-label] button span')).backgroundColor===c,blue)
- await ui.field('needs_reply').fill('等我看');await page.mouse.click(1180,10);await page.waitForFunction(()=>document.querySelector('[data-composer-label]').textContent==='等我看')
+ const blue=await paint(ui.swatch('needs_reply').locator('span'));await page.waitForFunction(c=>getComputedStyle(document.querySelector('[data-composer-label] [aria-pressed=true] span')).backgroundColor===c,blue)
+ await ui.field('needs_reply').fill('等我看');await page.mouse.click(1180,10);await page.waitForFunction(()=>document.querySelector('[data-composer-label] [aria-pressed=true]').textContent==='等我看')
  await ui.trash('done').click();const question=ui.row('done').getByRole('group');assert.match(await question.textContent(),/有 2 個對話使用「已完成」/);await ui.shot('remove')
  await question.getByRole('button',{name:'取消'}).click();assert.equal(await ui.row('done').count(),1)
  await ui.add.click();await ui.focused(()=>document.activeElement?.closest('[data-label-draft]'));await ui.shot('draft')
@@ -97,7 +97,7 @@ try{
  // A change still being saved already shows in the list; its refusal puts the open list back.
  await page.evaluate(()=>{window.refuse='store is read-only';window.hold=new Promise(r=>{window.release=r})})
  await ui.field('needs_reply').fill('晚點回');await page.keyboard.press('Enter');await ui.open();const live=ui.item('Release checklist').locator('[data-session-label]');assert.equal(await live.textContent(),'晚點回')
- await page.evaluate(()=>window.release());await page.waitForFunction(()=>document.querySelector('[data-session-label]').textContent==='等我看');assert.equal(await ui.strip.textContent(),'等我看');assert.equal(await paint(live.locator('span')),blue)
+ await page.evaluate(()=>window.release());await page.waitForFunction(()=>document.querySelector('[data-session-label]').textContent==='等我看');assert.equal(await ui.tag.textContent(),'等我看');assert.equal(await paint(live.locator('span')),blue)
  assert.match(await ui.alert.textContent(),/標籤變更無法儲存：store is read-only/);assert.equal(await ui.field('needs_reply').inputValue(),'等我看')
  await page.evaluate(()=>{window.refuse=window.hold=null});await ui.item('Release checklist').locator('[data-session-menu]').click();assert.deepEqual((await ui.menu.locator('[role^=menuitem]').allTextContents()).slice(0,4),['進行中','等我看','已完成','研究'])
  await page.keyboard.press('Escape');await ui.menu.waitFor({state:'detached'});await page.keyboard.press('Escape');await ui.bubble.waitFor({state:'detached'})
@@ -109,7 +109,7 @@ try{
  await keys.swatch('done').focus();await press('Enter');await keys.focused(()=>document.activeElement?.dataset.labelColor==='green')
  await press('Escape');await keys.focused(()=>document.activeElement?.matches('[data-label-row=done] button'));assert.equal(await keys.row('done').getByRole('group').count(),0)
  await press('Enter','Tab','Space');await keys.focused(()=>document.activeElement?.matches('[data-label-row=done] button'));await keys.page.waitForFunction(()=>window.posts.length===1)
- await press('Tab');await press('ControlOrMeta+a');await keys.page.keyboard.type('Shipped');await press('Enter');await keys.page.waitForFunction(()=>document.querySelector('[data-composer-label]').textContent==='Shipped')
+ await press('Tab');await press('ControlOrMeta+a');await keys.page.keyboard.type('Shipped');await press('Enter');await keys.page.waitForFunction(()=>document.querySelector('[data-composer-label] [aria-pressed=true]').textContent==='Shipped')
  await press('ControlOrMeta+a');await keys.page.keyboard.type('Nope');await press('Escape');assert.equal(await keys.field('done').inputValue(),'Shipped')
  await press('Tab','Enter');await keys.focused(()=>document.activeElement?.textContent==='Cancel');assert.match(await keys.row('done').textContent(),/“Shipped” is on 1 conversation\./)
  await press('Escape');await keys.focused(()=>document.activeElement?.matches('[data-label-row=done] input + button'));assert.equal(await keys.row('done').getByRole('group').count(),0)
@@ -137,9 +137,9 @@ try{
  await auto.page.evaluate(()=>{window.refuse='store is read-only'});await auto.radio('needs_reply').click();await auto.alert.waitFor();assert.equal(await auto.choice.getByRole('radio',{checked:true}).textContent(),'已完成');await same(still,stillAt);await same(radios,radiosAt);await auto.focused(()=>document.activeElement?.dataset.autoLabel==='needs_reply')
  await auto.page.evaluate(()=>{window.refuse=null});await auto.field('done').fill('收工');await auto.page.keyboard.press('Enter');await auto.page.waitForFunction(()=>document.querySelector('[data-auto-label=done]').textContent==='收工');assert.equal(await auto.alert.count(),0)
  // A conversation the gateway has just labelled: the open list and the strip follow the push, with one read.
- await auto.open();const title='Release checklist';assert.equal(await auto.item(title).locator('[data-session-label]').count(),0);assert.equal(await auto.strip.textContent(),'對話標籤')
+ await auto.open();const title='Release checklist';assert.equal(await auto.item(title).locator('[data-session-label]').count(),0);assert.equal(await auto.tag.count(),0)
  const reads=await auto.page.evaluate(()=>{window.marks.set('id0','done');const n=window.reads;window.emitFixtureGatewayEvent({type:'plugin.sessioncrew.marks.changed',connectionId:'fixture',profile:'Aster',payload:{}});return n})
- await auto.item(title).locator('[data-session-label]').waitFor({timeout:3000});assert.equal(await auto.item(title).locator('[data-session-label]').textContent(),'收工');assert.equal(await auto.strip.textContent(),'收工');await auto.page.waitForTimeout(400);assert.equal(await auto.page.evaluate(()=>window.reads),reads+1);await auto.shot('auto-push')
+ await auto.item(title).locator('[data-session-label]').waitFor({timeout:3000});assert.equal(await auto.item(title).locator('[data-session-label]').textContent(),'收工');assert.equal(await auto.tag.textContent(),'收工');await auto.page.waitForTimeout(400);assert.equal(await auto.page.evaluate(()=>window.reads),reads+1);await auto.shot('auto-push')
  await auto.page.keyboard.press('Escape');await auto.bubble.waitFor({state:'detached'});await auto.auto.click();await auto.choice.waitFor({state:'detached'});await auto.page.waitForFunction(()=>window.posts.length===5)
  assert.deepEqual(await auto.posts(),[{id:'in_progress',label:{auto:true}},{id:'done',label:{auto:true}},{id:'needs_reply',label:{auto:true}},{id:'done',label:{name:'收工'}},{id:'done',label:{auto:false}}]);await auto.page.close()
 
@@ -186,7 +186,7 @@ try{
   assert.ok(inside(labelBox,row)&&labelBox.x+labelBox.width<=menu.x+.5,`${title}: ${JSON.stringify([labelBox,row,menu])}`);assert.ok(await label.evaluate(e=>e.scrollWidth<=e.clientWidth))
  }
  assert.ok(await long.item('Release checklist').locator('strong + span > span').first().evaluate(e=>e.scrollWidth>e.clientWidth),'the project name gives way')
- const [stripBox,card]=await boxes(long.strip.locator('button'),long.page.locator('[data-slot=composer-surface]'));assert.ok(inside(stripBox,card));assert.equal(await long.strip.textContent(),wide)
+ const [chosen,card]=await boxes(long.tag.or(long.strip.locator('[aria-haspopup]')),long.page.locator('[data-slot=composer-surface]'));assert.ok(inside(chosen,card));assert.match(await long.strip.textContent(),new RegExp(wide))
  await long.shot('list-16');await long.page.close()
 
  // The filter: names, then dots and counts, then scrolling. The header never moves.
